@@ -24,7 +24,9 @@ export async function select(table: string, filters: Record<string, any> = {}): 
   if (error) throw new Error(error.message);
   return data ?? [];
 }
-const NO_ID = new Set(["sessions", "attendance", "daily_sales", "notification_reads"]);
+// attendance وdaily_sales لهما عمود id في المخطط؛ تجريدهما كان يجعل update()
+// في وضع الذاكرة يطابق أول صف بلا id (انصراف الدكتور حدّث صف المدير).
+const NO_ID = new Set(["sessions", "notification_reads"]);
 const NO_CREATED = new Set(["sessions", "attendance", "daily_sales", "notification_reads"]);
 export async function insert(table: string, row: Row): Promise<Row> {
   const full: Row = { ...row };
@@ -38,7 +40,7 @@ export async function insert(table: string, row: Row): Promise<Row> {
   return data;
 }
 export async function update(table: string, id: string, patch: Row): Promise<void> {
-  if (!sb) { const r = mem[table].find((x) => x.id === id); if (r) Object.assign(r, patch); return; }
+  if (!sb) { if (!id) return; const r = mem[table].find((x) => x.id === id); if (r) Object.assign(r, patch); return; }
   const { error } = await sb.from(table).update(patch).eq("id", id);
   if (error) throw new Error(error.message);
 }

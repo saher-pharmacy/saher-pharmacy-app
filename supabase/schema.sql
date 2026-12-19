@@ -91,6 +91,8 @@ create table if not exists daily_sales (
   user_id uuid not null references users(id) on delete cascade,
   day date not null,
   amount numeric not null default 0,
+  percent numeric not null default 0,
+  share numeric not null default 0,
   note text not null default '',
   unique (user_id, day)
 );

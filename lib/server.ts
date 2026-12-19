@@ -106,6 +106,11 @@ const err = (m: string) => { throw new ApiError(m); };
 export async function handleAction(user: any, pharmacy: any, type: string, p: any = {}) {
   const manager = user.role === "manager";
   const needManager = () => { if (!manager) err("الصلاحية دي للمدير بس"); };
+  const memberInPharmacy = async (userId: any) => {
+    const t = (await select("users", { id: userId }))[0];
+    if (!t || t.pharmacy_id !== pharmacy.id) err("العضو ده مش موجود في صيدليتك");
+    return t;
+  };
 
   switch (type) {
     case "saveProduct": {
@@ -121,11 +126,21 @@ export async function handleAction(user: any, pharmacy: any, type: string, p: an
         const dup = (await select("products", {}).then((rows) => rows.filter((r: any) => r.pharmacy_id === pharmacy.id))).find((x: any) => x.barcode === data.barcode && x.id !== p.id);
         if (dup) err("الباركود ده مستخدم لصنف تاني: " + dup.name);
       }
-      if (p.id) { if (!manager && data.wholesale === undefined) delete (data as any).wholesale; await update("products", p.id, data); }
+      if (p.id) {
+        const existing = (await select("products", { id: p.id }))[0];
+        if (!existing || existing.pharmacy_id !== pharmacy.id) err("الصنف مش موجود");
+        if (!manager && data.wholesale === undefined) delete (data as any).wholesale;
+        await update("products", p.id, data);
+      }
       else await insert("products", data);
       return { ok: true };
     }
-    case "deleteProduct": needManager(); await remove("products", p.id); return { ok: true };
+    case "deleteProduct": {
+      needManager();
+      const existing = (await select("products", { id: p.id }))[0];
+      if (!existing || existing.pharmacy_id !== pharmacy.id) err("الصنف مش موجود");
+      await remove("products", p.id); return { ok: true };
+    }
     case "adjustQty": {
       const prod = (await select("products", { id: p.id }))[0];
       if (!prod || prod.pharmacy_id !== pharmacy.id) err("الصنف مش موجود");
@@ -166,16 +181,22 @@ export async function handleAction(user: any, pharmacy: any, type: string, p: an
       const target = (await select("users", { id: p.userId }))[0];
       if (!target || target.pharmacy_id !== pharmacy.id) err("العضو ده مش موجود في صيدليتك");
       const num = (v: any, label: string, min: number, max: number) => {
-        if (v === "" || v == null) return 0;
         const n = Number(v);
         if (!Number.isFinite(n) || n < min || n > max) err(`${label} لازم تكون رقم من ${min} إلى ${max}`);
         return n;
       };
-      // التحقق من كل الحقول قبل أي حفظ، عشان ما يتحفظش جزء ويفشل جزء
-      const profit_percent = num(p.percent, "نسبة ربح المبيعات ٪", 0, 100);
-      const salary = num(p.salary, "الراتب الشهري", 0, 100000000);
-      const shift_hours = num(p.shift_hours, "ساعات الشيفت", 0, 24);
-      const work_days = num(p.work_days, "أيام العمل/شهر", 0, 31);
+      // الحقول غير المرسلة (أو الفارغة) تحتفظ بقيمتها الحالية ولا تُصفَّر؛
+      // الصفر الصريح المرسل فقط هو ما يصفّر الحقل.
+      const patch: Record<string, number> = {};
+      const take = (sent: any, key: string, label: string, min: number, max: number) => {
+        if (sent === "" || sent == null) return;
+        patch[key] = num(sent, label, min, max);
+      };
+      take(p.percent, "profit_percent", "نسبة ربح المبيعات ٪", 0, 100);
+      take(p.salary, "salary", "الراتب الشهري", 0, 100000000);
+      take(p.shift_hours, "shift_hours", "ساعات الشيفت", 0, 24);
+      take(p.work_days, "work_days", "أيام العمل/شهر", 0, 31);
+      const profit_percent = patch.profit_percent ?? Number(target.profit_percent || 0);
       const hasDaily = p.dailyAmount !== "" && p.dailyAmount != null;
       const dailyAmount = hasDaily ? num(p.dailyAmount, "مبيعات اليومية", 0, 100000000) : null;
       const day = p.day || dayIn(TZ[pharmacy.country]);
@@ -185,40 +206,51 @@ export async function handleAction(user: any, pharmacy: any, type: string, p: an
         if (!dt || dt.getUTCFullYear() !== +m![1] || dt.getUTCMonth() !== +m![2] - 1 || dt.getUTCDate() !== +m![3])
           err("تاريخ مبيعات اليومية مش صحيح");
       }
-      await update("users", target.id, { profit_percent, salary, shift_hours, work_days });
+      if (Object.keys(patch).length) await update("users", target.id, patch);
+      // نصيب ربح المبيعات اليدوية: المبلغ × نسبة العضو وقت الحفظ (snapshot)
+      const dailyShare = hasDaily ? Math.round(Number(dailyAmount) * profit_percent) / 100 : null;
       if (hasDaily) {
         try {
           const existing = (await select("daily_sales", { user_id: target.id, day }))[0];
-          if (existing) await update("daily_sales", existing.id, { amount: dailyAmount, note: p.note || existing.note || "" });
-          else await insert("daily_sales", { pharmacy_id: pharmacy.id, user_id: target.id, day, amount: dailyAmount, note: p.note || "" });
+          if (existing) await update("daily_sales", existing.id, { amount: dailyAmount, percent: profit_percent, share: dailyShare, note: p.note || existing.note || "" });
+          else await insert("daily_sales", { pharmacy_id: pharmacy.id, user_id: target.id, day, amount: dailyAmount, percent: profit_percent, share: dailyShare, note: p.note || "" });
         } catch (e: any) {
           err(`اتحفظت بيانات ${target.name}، لكن مبيعات اليومية ما اتحفظتش: ${e?.message || "حصل خطأ"} — جرّب حفظ البيانات تاني`);
         }
       }
-      return { ok: true, percent: profit_percent, dailySaved: hasDaily };
+      return { ok: true, percent: profit_percent, dailySaved: hasDaily, dailyShare };
     }
     case "setProfitPercent": {
-      needManager();
+      needManager(); await memberInPharmacy(p.userId);
       const v = Math.min(100, Math.max(0, Number(p.percent || 0)));
       await update("users", p.userId, { profit_percent: v });
       return { ok: true, percent: v };
     }
     case "setSalary": {
-      needManager();
+      needManager(); await memberInPharmacy(p.userId);
       await update("users", p.userId, { salary: Number(p.salary || 0), shift_hours: Number(p.shift_hours || 0), work_days: Number(p.work_days || 0) });
       return { ok: true };
     }
     case "setDailySales": {
       needManager();
+      const target = await memberInPharmacy(p.userId);
       const day = p.day || dayIn(TZ[pharmacy.country]);
+      const amount = Number(p.amount || 0);
+      const percent = Number(target.profit_percent || 0);
+      const share = Math.round(amount * percent) / 100;
       const existing = (await select("daily_sales", { user_id: p.userId, day }))[0];
-      if (existing) await update("daily_sales", existing.id, { amount: Number(p.amount || 0), note: p.note || "" });
-      else await insert("daily_sales", { pharmacy_id: pharmacy.id, user_id: p.userId, day, amount: Number(p.amount || 0), note: p.note || "" });
-      return { ok: true };
+      if (existing) await update("daily_sales", existing.id, { amount, percent, share, note: p.note || "" });
+      else await insert("daily_sales", { pharmacy_id: pharmacy.id, user_id: p.userId, day, amount, percent, share, note: p.note || "" });
+      return { ok: true, percent, share };
     }
-    case "deleteDailySales": needManager(); await remove("daily_sales", p.id); return { ok: true };
-    case "setDisabled": {
+    case "deleteDailySales": {
       needManager();
+      const existing = (await select("daily_sales", { id: p.id }))[0];
+      if (!existing || existing.pharmacy_id !== pharmacy.id) err("السجل مش موجود");
+      await remove("daily_sales", p.id); return { ok: true };
+    }
+    case "setDisabled": {
+      needManager(); await memberInPharmacy(p.userId);
       await update("users", p.userId, { disabled: !!p.disabled });
       if (p.disabled) await removeWhere("sessions", { user_id: p.userId });
       return { ok: true };

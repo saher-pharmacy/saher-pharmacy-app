@@ -434,27 +434,40 @@ function Profits({ st, cur, manager }: Any) {
   const [month, setMonth] = useState(todayLocal().slice(0, 7));
   const sales = monthFilter(st.sales, month);
   const today = st.sales.filter((s: Any) => String(s.created_at).slice(0, 10) === todayLocal());
+  const manualMonth = st.dailySales.filter((d: Any) => String(d.day).slice(0, 7) === month);
   const byUser = st.team.map((u: Any) => {
     const mine = sales.filter((s: Any) => s.user_id === u.id);
     const mineToday = today.filter((s: Any) => s.user_id === u.id);
+    const manual = manualMonth.filter((d: Any) => d.user_id === u.id);
+    const manualToday = manual.filter((d: Any) => d.day === todayLocal());
+    const share = mine.reduce((s: number, x: Any) => s + Number(x.share || 0), 0);
+    const manualShare = manual.reduce((s: number, x: Any) => s + Number(x.share || 0), 0);
     return { u, salesValue: mine.reduce((s: number, x: Any) => s + Number(x.retail || 0) * Number(x.qty), 0),
       profit: mine.reduce((s: number, x: Any) => s + Number(x.profit || 0), 0),
-      share: mine.reduce((s: number, x: Any) => s + Number(x.share || 0), 0),
-      shareToday: mineToday.reduce((s: number, x: Any) => s + Number(x.share || 0), 0) };
+      share, manualShare, totalShare: share + manualShare,
+      manualTotal: manual.reduce((s: number, x: Any) => s + Number(x.amount || 0), 0),
+      shareToday: mineToday.reduce((s: number, x: Any) => s + Number(x.share || 0), 0)
+        + manualToday.reduce((s: number, x: Any) => s + Number(x.share || 0), 0) };
   });
   return (<div className="card"><div className="row"><h3 className="grow">نسب ربح المبيعات</h3>
     <input className="inp" style={{ width: 170 }} type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
-    <button className="btn ghost" onClick={() => downloadCSV("نسب-الربح.csv", [["الاسم", "النسبة٪", "مبيعات الشهر", "ربح الشهر", "نصيب الشهر", "نصيب النهاردة"], ...byUser.map((r: Any) => [r.u.name, r.u.profit_percent, r.salesValue, r.profit, r.share, r.shareToday])])}>CSV</button></div>
+    <button className="btn ghost" onClick={() => downloadCSV("نسب-الربح.csv", [["الاسم", "النسبة٪", "مبيعات أصناف الشهر", "ربح الأصناف", "نصيب الأصناف", "مبيعات يدوية الشهر", "نصيب اليدوية", "إجمالي النصيب", "نصيب النهاردة"], ...byUser.map((r: Any) => [r.u.name, r.u.profit_percent, r.salesValue, r.profit, r.share, r.manualTotal, r.manualShare, r.totalShare, r.shareToday])])}>CSV</button></div>
     {byUser.map((r: Any) => <div key={r.u.id} className="row" style={{ padding: "10px 0", borderBottom: "1px solid #e2eee6" }}>
       <b className="grow">{r.u.name}</b><span className="badge">نسبته {fmt(r.u.profit_percent)}٪</span>
       <span className="muted">مبيعات الشهر {fmt(r.salesValue)} {cur}</span>
       {manager && <span className="muted">الربح {fmt(r.profit)} {cur}</span>}
-      <span>نصيبه: <b>{fmt(r.share)} {cur}</b> (النهاردة {fmt(r.shareToday)})</span></div>)}
+      <span className="muted">مبيعات يدوية {fmt(r.manualTotal)} {cur} · نصيبها {fmt(r.manualShare)} {cur}</span>
+      <span>إجمالي نصيبه: <b>{fmt(r.totalShare)} {cur}</b> (أصناف {fmt(r.share)} + يدوية {fmt(r.manualShare)} · النهاردة {fmt(r.shareToday)})</span></div>)}
     <h4>تفاصيل البيعات</h4>
     {sales.slice(0, 50).map((s: Any) => <div key={s.id} className="row muted" style={{ padding: "5px 0" }}>
       <span>{new Date(s.created_at).toLocaleString("ar-EG")}</span><span className="grow">{s.product_name} × {fmt(s.qty)}</span>
       <span>نسبة {fmt(s.percent)}٪</span><span>النصيب {fmt(s.share)} {cur}</span></div>)}
-    {!sales.length && <p className="muted">مافيش بيعات في الشهر ده.</p>}
+    {!sales.length && <p className="muted">مافيش بيعات أصناف في الشهر ده.</p>}
+    <h4>تفاصيل المبيعات اليدوية اليومية</h4>
+    {manualMonth.slice(0, 50).map((d: Any) => <div key={d.id} className="row muted" style={{ padding: "5px 0" }}>
+      <span>{d.day}</span><span className="grow">{st.team.find((u: Any) => u.id === d.user_id)?.name || ""} — مبيعات {fmt(d.amount)} {cur}</span>
+      <span>نسبة {fmt(d.percent)}٪</span><span>النصيب {fmt(d.share)} {cur}</span></div>)}
+    {!manualMonth.length && <p className="muted">مافيش مبيعات يدوية في الشهر ده.</p>}
   </div>);
 }
 
@@ -468,7 +481,8 @@ function payrollRows(st: Any, month: string) {
     const share = monthFilter(st.sales, month).filter((s: Any) => s.user_id === u.id).reduce((s: number, x: Any) => s + Number(x.share || 0), 0);
     const manual = st.dailySales.filter((d: Any) => d.user_id === u.id && String(d.day).slice(0, 7) === month);
     const manualTotal = manual.reduce((s: number, d: Any) => s + Number(d.amount || 0), 0);
-    return { u, days: att.length, hours, overtime, hourly, earned, share, manual, manualTotal, total: earned + share };
+    const manualShare = manual.reduce((s: number, d: Any) => s + Number(d.share || 0), 0);
+    return { u, days: att.length, hours, overtime, hourly, earned, share, manual, manualTotal, manualShare, total: earned + share + manualShare };
   });
 }
 function Payroll({ st, cur, manager }: Any) {
@@ -476,13 +490,13 @@ function Payroll({ st, cur, manager }: Any) {
   const rows = payrollRows(st, month);
   return (<div className="card"><div className="row"><h3 className="grow">كشف الرواتب</h3>
     <input className="inp" style={{ width: 170 }} type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
-    <button className="btn ghost" onClick={() => downloadCSV("الرواتب.csv", [["الاسم", "الراتب", "الشيفت", "سعر الساعة", "أيام الحضور", "ساعات", "إضافي", "مستحق الراتب", "نصيب الربح", "مبيعات يدوية", "الإجمالي"], ...rows.map((r: Any) => [r.u.name, r.u.salary, r.u.shift_hours, r.hourly.toFixed(2), r.days, r.hours.toFixed(2), r.overtime.toFixed(2), r.earned.toFixed(2), r.share, r.manualTotal, r.total.toFixed(2)])])}>تصدير CSV</button></div>
+    <button className="btn ghost" onClick={() => downloadCSV("الرواتب.csv", [["الاسم", "الراتب", "الشيفت", "سعر الساعة", "أيام الحضور", "ساعات", "إضافي", "مستحق الراتب", "نصيب ربح الأصناف", "مبيعات يدوية", "نصيب ربح اليدوية", "الإجمالي"], ...rows.map((r: Any) => [r.u.name, r.u.salary, r.u.shift_hours, r.hourly.toFixed(2), r.days, r.hours.toFixed(2), r.overtime.toFixed(2), r.earned.toFixed(2), r.share, r.manualTotal, r.manualShare, r.total.toFixed(2)])])}>تصدير CSV</button></div>
     {rows.map((r: Any) => <div key={r.u.id} style={{ padding: "12px 0", borderBottom: "1px solid #e2eee6" }}>
       <div className="row"><b className="grow">{r.u.name}</b><span className="badge ok">الإجمالي المستحق {fmt(r.total)} {cur}</span></div>
       <div className="muted">الراتب {fmt(r.u.salary)} {cur} · شيفت {fmt(r.u.shift_hours)} ساعة · {fmt(r.u.work_days)} يوم عمل · سعر الساعة {fmt(r.hourly)} {cur}</div>
-      <div className="muted">حضر {r.days} يوم · {fmt(r.hours)} ساعة (إضافي {fmt(r.overtime)}) · مستحق راتب {fmt(r.earned)} {cur} · نصيب ربح {fmt(r.share)} {cur}</div>
+      <div className="muted">حضر {r.days} يوم · {fmt(r.hours)} ساعة (إضافي {fmt(r.overtime)}) · مستحق راتب {fmt(r.earned)} {cur} · نصيب ربح أصناف {fmt(r.share)} {cur} · نصيب ربح مبيعات يدوية {fmt(r.manualShare)} {cur}</div>
       <div className="muted">مبيعات يدوية الشهر: {fmt(r.manualTotal)} {cur}{r.manual.length ? ` · متوسط اليوم ${fmt(r.manualTotal / r.manual.length)} ${cur}` : ""}</div>
-      {r.manual.map((d: Any) => <div key={d.id} className="muted">• {d.day}: {fmt(d.amount)} {cur} {d.note}</div>)}
+      {r.manual.map((d: Any) => <div key={d.id} className="muted">• {d.day}: مبيعات {fmt(d.amount)} {cur} · نسبة {fmt(d.percent)}٪ · نصيب ربح {fmt(d.share)} {cur} {d.note}</div>)}
     </div>)}
   </div>);
 }
@@ -491,16 +505,17 @@ function Team({ st, act, say, cur }: Any) {
   const [edits, setEdits] = useState<Any>({});
   const [daily, setDaily] = useState<Any>({});
   const [saving, setSaving] = useState<Any>({});
-  const val = (u: Any, k: string) => edits[u.id + k] ?? u[k] ?? "";
+  const val = (u: Any, k: string) => edits[u.id + k] ?? (Number(u[k]) ? u[k] : ""); // الصفر يظهر فارغًا مع placeholder
   const setE = (u: Any, k: string, v: string) => setEdits({ ...edits, [u.id + k]: v });
   const saveMember = async (u: Any) => {
     const d = daily[u.id] || {};
-    const checks: [any, string, number, number][] = [
-      [val(u, "profit_percent"), "نسبة ربح المبيعات ٪", 0, 100],
-      [val(u, "salary"), "الراتب الشهري", 0, 100000000],
-      [val(u, "shift_hours"), "ساعات الشيفت", 0, 24],
-      [val(u, "work_days"), "أيام العمل/شهر", 0, 31],
-    ];
+    const edited = (k: string) => edits[u.id + k] !== undefined && edits[u.id + k] !== "";
+    const checks: [any, string, number, number][] = ([
+      ["profit_percent", "نسبة ربح المبيعات ٪", 0, 100],
+      ["salary", "الراتب الشهري", 0, 100000000],
+      ["shift_hours", "ساعات الشيفت", 0, 24],
+      ["work_days", "أيام العمل/شهر", 0, 31],
+    ] as [string, string, number, number][]).filter(([k]) => edited(k)).map(([k, label, min, max]) => [edits[u.id + k], label, min, max]);
     if (d.amount !== "" && d.amount != null) checks.push([d.amount, "مبيعات اليومية", 0, 100000000]);
     for (const [v, label, min, max] of checks) {
       if (v === "" || v == null) continue;
@@ -510,15 +525,17 @@ function Team({ st, act, say, cur }: Any) {
     if (d.amount !== "" && d.amount != null && !(d.day || todayLocal())) { say("اختار يوم مبيعات اليومية"); return; }
     setSaving({ ...saving, [u.id]: true });
     try {
-      const r = await act("saveMemberData", {
-        userId: u.id, percent: val(u, "profit_percent"), salary: val(u, "salary"),
-        shift_hours: val(u, "shift_hours"), work_days: val(u, "work_days"),
-        dailyAmount: d.amount ?? "", day: d.day || todayLocal(),
-      });
+      // نرسل فقط الحقول المعدّلة فعليًا حتى لا تُكتب أصفار فوق قيم محفوظة
+      const payload: Any = { userId: u.id, dailyAmount: d.amount ?? "", day: d.day || todayLocal() };
+      if (edited("profit_percent")) payload.percent = edits[u.id + "profit_percent"];
+      if (edited("salary")) payload.salary = edits[u.id + "salary"];
+      if (edited("shift_hours")) payload.shift_hours = edits[u.id + "shift_hours"];
+      if (edited("work_days")) payload.work_days = edits[u.id + "work_days"];
+      const r = await act("saveMemberData", payload);
       if (r) {
         setEdits((e: Any) => { const n = { ...e }; for (const k of ["salary", "profit_percent", "shift_hours", "work_days"]) delete n[u.id + k]; return n; });
         setDaily({ ...daily, [u.id]: { ...d, amount: "" } });
-        say(`اتحفظت بيانات ${u.name} ✅`);
+        say(r.dailyShare != null ? `اتحفظت بيانات ${u.name} ✅ ونصيب ربح المبيعات ${r.dailyShare}` : `اتحفظت بيانات ${u.name} ✅`);
       }
     } finally { setSaving((s: Any) => ({ ...s, [u.id]: false })); }
   };
@@ -544,7 +561,7 @@ function Team({ st, act, say, cur }: Any) {
         </div>
         <div className="row" style={{ alignItems: "end" }}>
           <div><label>الراتب الشهري ({cur})</label><input className="inp" style={{ width: 130 }} type="number" min="0" placeholder="مثال: 5000" value={val(u, "salary")} onChange={(e) => setE(u, "salary", e.target.value)} /></div>
-          <div><label>نسبة ربح المبيعات ٪</label><input className="inp" style={{ width: 110 }} type="number" min="0" max="100" value={val(u, "profit_percent")} onChange={(e) => setE(u, "profit_percent", e.target.value)} /></div>
+          <div><label>نسبة ربح المبيعات ٪</label><input className="inp" style={{ width: 110 }} type="number" min="0" max="100" placeholder="مثال: 5" value={val(u, "profit_percent")} onChange={(e) => setE(u, "profit_percent", e.target.value)} /></div>
         </div>
         <div className="row" style={{ alignItems: "end" }}>
           <div><label>عدد ساعات الشيفت</label><input className="inp" style={{ width: 100 }} type="number" min="0" max="24" placeholder="مثال: 12" value={val(u, "shift_hours")} onChange={(e) => setE(u, "shift_hours", e.target.value)} />
@@ -552,7 +569,7 @@ function Team({ st, act, say, cur }: Any) {
           <div><label>أيام العمل/شهر</label><input className="inp" style={{ width: 100 }} type="number" min="0" max="31" placeholder="مثال: 26" value={val(u, "work_days")} onChange={(e) => setE(u, "work_days", e.target.value)} /></div>
         </div>
         <div className="row" style={{ alignItems: "end" }}>
-          <div><label>مبيعات اليومية ({cur})</label><input className="inp" style={{ width: 140 }} type="number" min="0" value={d.amount || ""} onChange={(e) => setDaily({ ...daily, [u.id]: { ...d, amount: e.target.value } })} /></div>
+          <div><label>مبيعات اليومية ({cur})</label><input className="inp" style={{ width: 140 }} type="number" min="0" placeholder="مثال: 1000" value={d.amount || ""} onChange={(e) => setDaily({ ...daily, [u.id]: { ...d, amount: e.target.value } })} /></div>
           <div><label>اليوم</label><input className="inp" type="date" value={d.day || todayLocal()} onChange={(e) => setDaily({ ...daily, [u.id]: { ...d, day: e.target.value } })} /></div>
         </div>
         <button className="btn" style={{ width: "100%", marginTop: 14 }} disabled={!!saving[u.id]} onClick={() => saveMember(u)}>{saving[u.id] ? "بيحفظ…" : "حفظ البيانات"}</button>

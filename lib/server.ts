@@ -73,7 +73,7 @@ const pubUser = (u: any) => ({
 export async function stateFor(user: any, pharmacy: any) {
   const manager = user.role === "manager";
   // الفلترة بـ pharmacy_id في قاعدة البيانات نفسها، لا جلب كل الصيدليات والفلترة في JS
-  const [products, movements, sales, attendance, dailySales, team, reads, backups] = await Promise.all([
+  const [products, movements, sales, attendance, dailySales, team, reads, backups, debts] = await Promise.all([
     select("products", { pharmacy_id: pharmacy.id }),
     select("movements", { pharmacy_id: pharmacy.id }),
     select("sales", { pharmacy_id: pharmacy.id }),
@@ -82,6 +82,7 @@ export async function stateFor(user: any, pharmacy: any) {
     select("users", { pharmacy_id: pharmacy.id }),
     select("notification_reads", { user_id: user.id }),
     manager ? select("backups", { pharmacy_id: pharmacy.id }, "id,created_at") : Promise.resolve([]),
+    select("debts", { pharmacy_id: pharmacy.id }),
   ]);
   const sortDesc = (a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at));
   return {
@@ -99,6 +100,11 @@ export async function stateFor(user: any, pharmacy: any) {
     dailySales: (manager ? dailySales : dailySales.filter((d: any) => d.user_id === user.id))
       .sort((a: any, b: any) => String(b.day).localeCompare(String(a.day))),
     team: manager ? team.map(pubUser) : [pubUser(user)],
+    // ديون العملاء (بيع بالآجل) لكل الفريق، مع اسم اللي سجّل كل دين
+    debts: debts.map((d: any) => ({
+      ...d, amount: Number(d.amount || 0), paid: Number(d.paid || 0),
+      created_by_name: team.find((u: any) => u.id === d.created_by)?.name || "",
+    })).sort(sortDesc),
     readAlerts: reads.map((r: any) => r.alert_key),
     // آخر نسخة احتياطية محفوظة جوه البرنامج (للمدير بس) — الواجهة بتقارن بيها الـ12 ساعة
     lastBackupAt: manager ? (backups.sort(sortDesc)[0]?.created_at ?? null) : null,
@@ -312,22 +318,58 @@ export async function handleAction(user: any, pharmacy: any, type: string, p: an
       await update("users", user.id, { password_hash: hashPassword(String(p.next)) });
       return { ok: true };
     }
+    case "addDebt": {
+      // بيع بالآجل: أي حد في الفريق يسجّل دين عميل
+      const customer_name = String(p.customer_name || "").trim();
+      if (!customer_name) err("اكتب اسم العميل");
+      // رقم الموبايل إلزامي ولازم صيغته صح (مصري 01 أو سعودي 05، أو بصيغة دولية)
+      const phoneNorm = normalizeMobile(String(p.phone || ""));
+      if (!phoneNorm) err("اكتب رقم موبايل صحيح للعميل — مصري بيبدأ بـ01 أو سعودي بيبدأ بـ05");
+      const amount = Number(p.amount);
+      if (!Number.isFinite(amount) || amount <= 0) err("مبلغ الدين لازم يكون رقم أكبر من صفر");
+      const saved = await insert("debts", {
+        pharmacy_id: pharmacy.id, customer_name,
+        phone: phoneNorm!.mobile, amount, paid: 0,
+        note: String(p.note || "").trim(), created_by: user.id,
+      });
+      return { ok: true, debt: saved };
+    }
+    case "payDebt": {
+      const debt = (await select("debts", { id: p.id }))[0];
+      if (!debt || debt.pharmacy_id !== pharmacy.id) err("الدين ده مش موجود في صيدليتك");
+      const amount = Number(p.amount);
+      if (!Number.isFinite(amount) || amount <= 0) err("مبلغ الدفعة لازم يكون رقم أكبر من صفر");
+      const remaining = Number(debt.amount || 0) - Number(debt.paid || 0);
+      if (remaining <= 0) err("الدين ده اتسدد بالكامل خلاص");
+      if (amount > remaining + 0.001) err(`الدفعة أكبر من المتبقي (${remaining})`);
+      const paid = Math.round((Number(debt.paid || 0) + amount) * 100) / 100;
+      await update("debts", debt.id, { paid });
+      return { ok: true, paid, remaining: Math.round((Number(debt.amount || 0) - paid) * 100) / 100 };
+    }
+    case "deleteDebt": {
+      needManager();
+      const debt = (await select("debts", { id: p.id }))[0];
+      if (!debt || debt.pharmacy_id !== pharmacy.id) err("الدين ده مش موجود في صيدليتك");
+      await remove("debts", debt.id);
+      return { ok: true };
+    }
     case "saveBackup": {
       needManager();
       // نسخة احتياطية تتخزن جوه البرنامج (جدول backups) مش تنزل على جهاز المدير
-      const [products, movements, sales, attendance, dailySales, team] = await Promise.all([
+      const [products, movements, sales, attendance, dailySales, team, debts] = await Promise.all([
         select("products", { pharmacy_id: pharmacy.id }),
         select("movements", { pharmacy_id: pharmacy.id }),
         select("sales", { pharmacy_id: pharmacy.id }),
         select("attendance", { pharmacy_id: pharmacy.id }),
         select("daily_sales", { pharmacy_id: pharmacy.id }),
         select("users", { pharmacy_id: pharmacy.id }),
+        select("debts", { pharmacy_id: pharmacy.id }),
       ]);
       const data = {
         exported_at: nowISO(),
         pharmacy: { id: pharmacy.id, name: pharmacy.name, country: pharmacy.country },
         team: team.map(pubUser), // من غير أي كلمات مرور
-        products, movements, sales, attendance, dailySales,
+        products, movements, sales, attendance, dailySales, debts,
       };
       const saved = await insert("backups", { pharmacy_id: pharmacy.id, data });
       // نحتفظ بآخر 14 نسخة بس للصيدلية دي

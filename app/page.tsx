@@ -127,6 +127,7 @@ export default function Page() {
     manager ? ["team", "👥", "الفريق"] : ["profits", "💰", "الربح"],
   ];
   const moreTabs = [
+    ["debts", "🧾", "الديون"],
     ["movements", "🔄", "الحركات"],
     ...(manager ? [["profits", "💰", "الربح"]] : []),
     ["payroll", "🧾", "الرواتب"],
@@ -147,6 +148,7 @@ export default function Page() {
     {tab === "products" && <Products st={st} act={act} say={say} cur={cur} manager={manager} />}
     {tab === "alerts" && <Alerts st={st} alerts={alerts} act={act} say={say} />}
     {tab === "reorder" && <Reorder st={st} say={say} />}
+    {tab === "debts" && <Debts st={st} act={act} say={say} cur={cur} manager={manager} />}
     {tab === "movements" && <Movements st={st} />}
     {tab === "attendance" && <Attendance st={st} manager={manager} cur={cur} say={say} />}
     {tab === "profits" && <Profits st={st} cur={cur} manager={manager} />}
@@ -511,6 +513,97 @@ function Reorder({ st, say }: Any) {
       <button className="btn ghost" onClick={() => downloadCSV("قائمة-إعادة-الطلب.csv", [["الصنف", "الباركود", "المتوفر", "الكمية المقترحة"], ...items.map((p: Any) => [p.name, p.barcode, p.qty, p.suggested])])}>CSV</button>
     </div>}
   </div>);
+}
+
+// تحويل رقم العميل لصيغة واتساب الدولية: مصري 01 ← 20، سعودي 05 ← 966
+function waNumber(phone: string) {
+  let s = String(phone || "").replace(/[^\d+]/g, "");
+  if (s.startsWith("+")) s = s.slice(1);
+  if (s.startsWith("0020")) s = "20" + s.slice(4);
+  else if (s.startsWith("00966")) s = "966" + s.slice(5);
+  else if (s.startsWith("01")) s = "20" + s.slice(1);
+  else if (s.startsWith("05")) s = "966" + s.slice(1);
+  return s;
+}
+const phoneOk = (phone: string) => /^(\+?20|0020)?01[0125]\d{8}$/.test(phone.replace(/[\s-]/g, "")) || /^(\+?966|00966)?05\d{8}$/.test(phone.replace(/[\s-]/g, ""));
+
+function Debts({ st, act, say, cur, manager }: Any) {
+  const [q, setQ] = useState("");
+  const [f, setF] = useState<Any>({});
+  const [pay, setPay] = useState<Any>({});
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const debts: Any[] = st.debts || [];
+  const remainingOf = (d: Any) => Math.max(0, Number(d.amount || 0) - Number(d.paid || 0));
+  const totalRemaining = debts.reduce((s, d) => s + remainingOf(d), 0);
+  const needle = q.trim().toLowerCase();
+  const shown = debts
+    .filter((d) => !needle || String(d.customer_name).toLowerCase().includes(needle) || String(d.phone || "").includes(needle))
+    .sort((a, b) => (remainingOf(a) > 0 ? 0 : 1) - (remainingOf(b) > 0 ? 0 : 1) || String(b.created_at).localeCompare(String(a.created_at)));
+
+  const add = async () => {
+    if (!String(f.customer_name || "").trim()) return say("اكتب اسم العميل");
+    if (!phoneOk(String(f.phone || ""))) return say("اكتب رقم موبايل صحيح للعميل — مصري بيبدأ بـ01 أو سعودي بيبدأ بـ05");
+    if (!(Number(f.amount) > 0)) return say("اكتب مبلغ الدين");
+    if (await act("addDebt", f)) { setF({}); say("اتسجل الدين 🧾"); }
+  };
+
+  return (<>
+    <div className="card">
+      <div className="row"><h3 className="grow" style={{ margin: 0 }}>🧾 الديون — بيع بالآجل</h3>
+        <span className="badge warn">إجمالي المتبقي: {fmt(totalRemaining)} {cur}</span></div>
+      <div className="row" style={{ marginTop: 10 }}>
+        <div className="grow"><label>اسم العميل *</label><input className="inp" value={f.customer_name || ""} onChange={set("customer_name")} placeholder="اسم العميل" /></div>
+        <div className="grow"><label>رقم الموبايل *</label><input className="inp" inputMode="tel" dir="ltr" style={{ textAlign: "right" }} value={f.phone || ""} onChange={set("phone")} placeholder="01xxxxxxxxx أو 05xxxxxxxx" /></div>
+      </div>
+      <div className="row">
+        <div className="grow"><label>المبلغ ({cur}) *</label><input className="inp" type="number" min="0" value={f.amount ?? ""} onChange={set("amount")} /></div>
+        <div className="grow"><label>ملاحظة (اسم الصنف مثلًا)</label><input className="inp" value={f.note || ""} onChange={set("note")} /></div>
+      </div>
+      <button className="btn" style={{ width: "100%", marginTop: 12 }} onClick={add}>➕ تسجيل دين</button>
+      <input className="inp" style={{ marginTop: 12 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="ابحث بالاسم أو رقم الموبايل…" />
+    </div>
+
+    {shown.map((d: Any) => {
+      const remaining = remainingOf(d);
+      const settled = remaining <= 0;
+      const waText = `أهلًا ${d.customer_name}، تذكير من صيدلية ${st.pharmacy.name} إن المبلغ المتبقي عليك ${fmt(remaining)} ${cur}. شكرًا ليك 🌿`;
+      return (<div key={d.id} className="card" style={settled ? { opacity: .75 } : undefined}>
+        <div className="row">
+          <strong className="grow">{d.customer_name}</strong>
+          {settled ? <span className="badge ok">اتسدد ✅</span> : <span className="badge warn">متبقي {fmt(remaining)} {cur}</span>}
+        </div>
+        <div className="muted" style={{ marginTop: 4 }}>
+          الدين {fmt(d.amount)} {cur} · المدفوع {fmt(d.paid)} {cur}
+          {d.phone ? <> · <span dir="ltr">{d.phone}</span></> : null}
+          {d.note ? <> · {d.note}</> : null}
+        </div>
+        <div className="muted">
+          اتسجل {new Date(d.created_at).toLocaleDateString("ar-EG", { dateStyle: "medium" })}
+          {d.created_by_name ? <> بواسطة {d.created_by_name}</> : null}
+        </div>
+        {!settled && <div className="row" style={{ marginTop: 10 }}>
+          <input className="inp grow" type="number" min="0" placeholder={`مبلغ الدفعة (المتبقي ${fmt(remaining)})`}
+            value={pay[d.id] ?? ""} onChange={(e) => setPay({ ...pay, [d.id]: e.target.value })} />
+          <button className="btn" onClick={async () => {
+            const amount = Number(pay[d.id]);
+            if (!(amount > 0)) return say("اكتب مبلغ الدفعة");
+            if (amount > remaining) return say(`الدفعة أكبر من المتبقي (${fmt(remaining)} ${cur})`);
+            const j = await act("payDebt", { id: d.id, amount });
+            if (j) { setPay({ ...pay, [d.id]: "" }); say(j.remaining > 0 ? `اتسجلت الدفعة، المتبقي ${fmt(j.remaining)} ${cur} ✅` : "اتسدد الدين بالكامل ✅"); }
+          }}>تسجيل دفعة</button>
+        </div>}
+        <div className="row" style={{ marginTop: 10 }}>
+          {!!d.phone && !settled && <a className="btn ghost grow" style={{ textDecoration: "none", textAlign: "center", background: "#128C4B", color: "#fff" }}
+            target="_blank" rel="noreferrer" href={`https://wa.me/${waNumber(d.phone)}?text=${encodeURIComponent(waText)}`}>💬 تذكير واتساب</a>}
+          {manager && <button className="btn danger grow" onClick={async () => {
+            if (!confirm(`حذف دين ${d.customer_name} نهائيًا؟`)) return;
+            if (await act("deleteDebt", { id: d.id })) say("اتحذف الدين");
+          }}>حذف الدين</button>}
+        </div>
+      </div>);
+    })}
+    {!shown.length && <div className="card"><p className="muted" style={{ margin: 0 }}>{debts.length ? "مافيش نتائج للبحث ده." : "لسه مافيش ديون مسجلة 🧾"}</p></div>}
+  </>);
 }
 
 function Movements({ st }: Any) {

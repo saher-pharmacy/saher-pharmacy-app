@@ -520,6 +520,7 @@ function Team({ st, act, say, cur }: Any) {
   const [edits, setEdits] = useState<Any>({});
   const [daily, setDaily] = useState<Any>({});
   const [saving, setSaving] = useState<Any>({});
+  const [jobOpen, setJobOpen] = useState<Any>({});
   const val = (u: Any, k: string) => (edits[u.id + k] !== undefined && edits[u.id + k] !== "" ? edits[u.id + k] : (Number(u[k]) ? u[k] : "")); // الصفر يظهر فارغًا مع placeholder
   const setE = (u: Any, k: string, v: string) => setEdits({ ...edits, [u.id + k]: v });
   const saveMember = async (u: Any) => {
@@ -574,12 +575,13 @@ function Team({ st, act, say, cur }: Any) {
           <span className="grow" />
           {u.id !== st.me.id && <button className="btn danger" onClick={() => confirm(`حذف حساب ${u.name} نهائيًا؟`) && act("deleteMember", { userId: u.id })}>حذف الحساب</button>}
         </div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginTop: 10 }}>
+        <button className="btn ghost" style={{ borderRadius: 14, marginTop: 10 }} onClick={() => setJobOpen({ ...jobOpen, [u.id]: !jobOpen[u.id] })}>💼 الوظيفة {jobOpen[u.id] ? "▲" : "▼"}</button>
+        {jobOpen[u.id] && <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginTop: 8 }}>
           {["مدير", "دكتور", "محاسب", "مساعد صيدلي", "كاشير", "مندوب"].map((title) =>
             <button key={title} className={"tab" + ((u.job_title || (u.role === "manager" ? "مدير" : "دكتور")) === title ? " on" : "")}
               style={{ borderRadius: 14, padding: "10px 4px" }}
-              onClick={async () => { if (await act("setJobTitle", { userId: u.id, title })) say(`بقت وظيفة ${u.name}: ${title} ✅`); }}>{title}</button>)}
-        </div>
+              onClick={async () => { if (await act("setJobTitle", { userId: u.id, title })) { say(`بقت وظيفة ${u.name}: ${title} ✅`); setJobOpen({ ...jobOpen, [u.id]: false }); } }}>{title}</button>)}
+        </div>}
         <div className="muted" style={{ marginTop: 6 }}>المحفوظ: راتب {u.salary || 0} {cur} · نسبة ربح {u.profit_percent || 0}٪ · شيفت {u.shift_hours || 0} ساعة · {u.work_days || 0} يوم/شهر</div>
         <div className="row" style={{ alignItems: "end" }}>
           <div><label>الراتب الشهري ({cur})</label><input className="inp" style={{ width: 130 }} type="number" min="0" placeholder="مثال: 5000" value={val(u, "salary")} onChange={(e) => setE(u, "salary", e.target.value)} /></div>

@@ -558,7 +558,7 @@ function Team({ st, act, say, cur }: Any) {
           <span className="muted">{u.mobile}</span>
           {att ? <><span className="muted">حضر {new Date(att.check_in).toLocaleTimeString("ar-EG")}</span><Counter from={att.check_in} to={att.check_out} /></> : <span className="muted">لسه ما حضرش النهاردة</span>}
           <span className="grow" />
-          {u.id !== st.me.id && <button className={"btn " + (u.disabled ? "ghost" : "danger")} onClick={() => act("setDisabled", { userId: u.id, disabled: !u.disabled })}>{u.disabled ? "تفعيل الحساب" : "إيقاف الحساب"}</button>}
+          {u.id !== st.me.id && <button className="btn danger" onClick={() => confirm(`حذف حساب ${u.name} نهائيًا؟`) && act("deleteMember", { userId: u.id })}>حذف الحساب</button>}
         </div>
         <div className="muted" style={{ marginTop: 6 }}>المحفوظ: راتب {u.salary || 0} {cur} · نسبة ربح {u.profit_percent || 0}٪ · شيفت {u.shift_hours || 0} ساعة · {u.work_days || 0} يوم/شهر</div>
         <div className="row" style={{ alignItems: "end" }}>

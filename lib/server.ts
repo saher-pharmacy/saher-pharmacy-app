@@ -255,6 +255,13 @@ export async function handleAction(user: any, pharmacy: any, type: string, p: an
       if (p.disabled) await removeWhere("sessions", { user_id: p.userId });
       return { ok: true };
     }
+    case "deleteMember": {
+      needManager(); await memberInPharmacy(p.userId);
+      if (p.userId === user.id) err("ما تقدرش تحذف حسابك");
+      await removeWhere("sessions", { user_id: p.userId });
+      await remove("users", p.userId);
+      return { ok: true };
+    }
     case "regenerateInvite": {
       needManager();
       const code = inviteCode();

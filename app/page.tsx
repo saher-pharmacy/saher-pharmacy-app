@@ -559,6 +559,7 @@ function Team({ st, act, say, cur }: Any) {
           <span className="grow" />
           {u.id !== st.me.id && <button className={"btn " + (u.disabled ? "ghost" : "danger")} onClick={() => act("setDisabled", { userId: u.id, disabled: !u.disabled })}>{u.disabled ? "تفعيل الحساب" : "إيقاف الحساب"}</button>}
         </div>
+        <div className="muted" style={{ marginTop: 6 }}>المحفوظ: راتب {u.salary || 0} {cur} · نسبة ربح {u.profit_percent || 0}٪ · شيفت {u.shift_hours || 0} ساعة · {u.work_days || 0} يوم/شهر</div>
         <div className="row" style={{ alignItems: "end" }}>
           <div><label>الراتب الشهري ({cur})</label><input className="inp" style={{ width: 130 }} type="number" min="0" placeholder="مثال: 5000" value={val(u, "salary")} onChange={(e) => setE(u, "salary", e.target.value)} /></div>
           <div><label>نسبة ربح المبيعات ٪</label><input className="inp" style={{ width: 110 }} type="number" min="0" max="100" placeholder="مثال: 5" value={val(u, "profit_percent")} onChange={(e) => setE(u, "profit_percent", e.target.value)} /></div>

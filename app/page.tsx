@@ -27,7 +27,7 @@ function ContactFooter() {
     <button className="btn" onClick={() => setOpen(!open)}
       style={{ display: "inline-flex", alignItems: "center", gap: 9, background: "#128C4B" }}
       aria-label="تواصل معانا">
-      تواصل معانا
+      💬 تواصل معانا
     </button>
     {open && <div className="row" style={{ justifyContent: "center", marginTop: 10 }}>
       <a className="btn" href={WHATSAPP_URL} target="_blank" rel="noreferrer" style={{ textDecoration: "none", background: "#128C4B" }}>واتساب السعودية</a>

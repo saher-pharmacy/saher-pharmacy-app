@@ -505,7 +505,7 @@ function Team({ st, act, say, cur }: Any) {
   const [edits, setEdits] = useState<Any>({});
   const [daily, setDaily] = useState<Any>({});
   const [saving, setSaving] = useState<Any>({});
-  const val = (u: Any, k: string) => edits[u.id + k] ?? (Number(u[k]) ? u[k] : ""); // الصفر يظهر فارغًا مع placeholder
+  const val = (u: Any, k: string) => (edits[u.id + k] !== undefined && edits[u.id + k] !== "" ? edits[u.id + k] : (Number(u[k]) ? u[k] : "")); // الصفر يظهر فارغًا مع placeholder
   const setE = (u: Any, k: string, v: string) => setEdits({ ...edits, [u.id + k]: v });
   const saveMember = async (u: Any) => {
     const d = daily[u.id] || {};

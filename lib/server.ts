@@ -53,6 +53,7 @@ export async function recordCheckIn(user: any, pharmacy: any) {
   const day = dayIn(TZ[pharmacy.country]);
   const existing = (await select("attendance", { user_id: user.id, day }))[0];
   if (!existing) await insert("attendance", { pharmacy_id: pharmacy.id, user_id: user.id, day, check_in: nowISO(), check_out: null });
+  else if (existing.check_out) await update("attendance", existing.id, { check_out: null });
   return !existing;
 }
 export async function recordCheckOut(user: any, pharmacy: any) {

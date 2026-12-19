@@ -44,7 +44,9 @@ function Counter({ from, to }: { from: string; to?: string | null }) {
   return <span className={"counter" + (to ? " done" : "")}>⏱ {h}:{m}:{s}</span>;
 }
 function downloadCSV(name: string, rows: any[][]) {
-  const csv = "﻿" + rows.map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+  // منع حقن صيغ Excel: أي خلية تبدأ بـ = + - @ يتحط قبلها '
+  const cell = (c: any) => { const s = String(c ?? ""); return `"${(/^[=+\-@]/.test(s.trimStart()) ? "'" + s : s).replace(/"/g, '""')}"`; };
+  const csv = "﻿" + rows.map((r) => r.map(cell).join(",")).join("\n");
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = name; a.click();
 }
 
@@ -60,8 +62,12 @@ export default function Page() {
   useEffect(() => { setToken(localStorage.getItem("saher_token")); const d = localStorage.getItem("saher_dark") === "1"; setDark(d); document.body.classList.toggle("dark", d); }, []);
   const load = useCallback(async (t = token) => {
     if (!t) return;
-    const r = await fetch("/api/state?t=" + Date.now(), { headers: { Authorization: "Bearer " + t }, cache: "no-store" });
-    if (r.ok) setSt(await r.json()); else { localStorage.removeItem("saher_token"); setToken(null); }
+    try {
+      const r = await fetch("/api/state?t=" + Date.now(), { headers: { Authorization: "Bearer " + t }, cache: "no-store" });
+      if (r.ok) setSt(await r.json());
+      // التوكن يتمسح بس لو الجلسة انتهت فعلًا (401)؛ خطأ شبكة/500 مؤقت ما يطردش المستخدم
+      else if (r.status === 401) { localStorage.removeItem("saher_token"); setToken(null); }
+    } catch { /* خطأ شبكة مؤقت — المحاولة الجاية بعد 5 ثواني */ }
   }, [token]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (!token) return; const iv = setInterval(() => load(), 5000); const onVis = () => { if (!document.hidden) load(); }; document.addEventListener("visibilitychange", onVis); return () => { clearInterval(iv); document.removeEventListener("visibilitychange", onVis); }; }, [token, load]);
@@ -311,7 +317,7 @@ function Products({ st, act, say, cur, manager }: Any) {
       <div className="card"><div className="kpi">{st.products.filter((p: Any) => p.expiry && (new Date(p.expiry).getTime() - now) / 864e5 <= 30 && (new Date(p.expiry).getTime() - now) >= 0).length}</div><div className="muted">قرب الانتهاء (30 يوم)</div></div>
       {manager && <div className="card"><div className="kpi">{fmt(st.products.reduce((s: number, p: Any) => s + Number(p.qty) * Number(p.wholesale || 0), 0))} {cur}</div><div className="muted">قيمة المخزون بسعر الجملة</div></div>}
       {manager && <div className="card"><div className="kpi">{st.team.length}</div><div className="muted">عدد الفريق</div></div>}
-      {manager && <div className="card"><div className="kpi">{fmt((st.dailySales || []).filter((d: Any) => d.day === new Date().toLocaleDateString("en-CA", { timeZone: st.pharmacy.country === "EG" ? "Africa/Cairo" : "Asia/Riyadh" })).reduce((s: number, d: Any) => s + Number(d.amount || 0), 0))} {cur}</div><div className="muted">مبيعات اليوم</div></div>}
+      {manager && <div className="card"><div className="kpi">{fmt((st.dailySales || []).filter((d: Any) => d.day === new Date().toLocaleDateString("en-CA", { timeZone: st.pharmacy.country === "eg" ? "Africa/Cairo" : "Asia/Riyadh" })).reduce((s: number, d: Any) => s + Number(d.amount || 0), 0))} {cur}</div><div className="muted">مبيعات اليوم</div></div>}
     </div>
     <div className="card" style={{ padding: 10 }}>
       <div style={{ display: "flex", gap: 8 }}>
@@ -342,7 +348,7 @@ function Products({ st, act, say, cur, manager }: Any) {
         </div>
         <div className="row" style={{ marginTop: 10 }}>
           <button className="btn ghost" onClick={async () => { const r = await act("adjustQty", { id: p.id, delta: -1, kind: "بيع" }); if (r) say(r.share ? `اتباعت علبة — نصيبك من الربح ${fmt(r.share)} ${cur} 🎉` : "اتباعت علبة ✅"); }}>− بيع</button>
-          <button className="btn ghost" onClick={() => act("adjustQty", { id: p.id, delta: 1, kind: "استلام" })}>+ استلام</button>
+          {manager && <button className="btn ghost" onClick={() => act("adjustQty", { id: p.id, delta: 1, kind: "استلام" })}>+ استلام</button>}
           <button className="btn ghost" onClick={() => setForm(p)}>✏️ تعديل</button>
           {manager && <button className="btn danger" onClick={() => confirm("حذف الصنف؟") && act("deleteProduct", { id: p.id })}>حذف</button>}
         </div>
@@ -367,13 +373,14 @@ function ProductForm({ form, setForm, act, say, manager, cur, country }: Any) {
     <label>الباركود</label><div className="row"><input className="inp grow" value={f.barcode || ""} onChange={set("barcode")} /><button className="btn ghost" onClick={genBarcode}>توليد</button></div>
     <div className="row"><div className="grow"><label>الفئة</label><input className="inp" value={f.category || ""} onChange={set("category")} /></div>
       <div className="grow"><label>المورد</label><input className="inp" value={f.supplier || ""} onChange={set("supplier")} /></div></div>
-    <div className="row"><div className="grow"><label>الكمية</label><input className="inp" type="number" value={f.qty ?? ""} onChange={set("qty")} /></div>
-      <div className="grow"><label>الحد الأدنى</label><input className="inp" type="number" value={f.min_stock ?? ""} onChange={set("min_stock")} /></div>
+    <div className="row"><div className="grow"><label>الكمية</label><input className="inp" type="number" disabled={!!f.id && !manager} value={f.qty ?? ""} onChange={set("qty")} /></div>
+      <div className="grow"><label>الحد الأدنى</label><input className="inp" type="number" disabled={!!f.id && !manager} value={f.min_stock ?? ""} onChange={set("min_stock")} /></div>
       <div className="grow"><label>تاريخ الصلاحية</label><input className="inp" type="date" value={f.expiry || ""} onChange={set("expiry")} /></div></div>
     <div className="row">
       {manager && <div className="grow"><label>سعر شراء الجملة (من المورد) — {cur}</label><input className="inp" type="number" value={f.wholesale ?? ""} onChange={set("wholesale")} /></div>}
-      <div className="grow"><label>سعر بيع الجمهور (للعميل) — {cur}</label><input className="inp" type="number" value={f.retail ?? ""} onChange={set("retail")} /></div>
+      <div className="grow"><label>سعر بيع الجمهور (للعميل) — {cur}</label><input className="inp" type="number" disabled={!!f.id && !manager} value={f.retail ?? ""} onChange={set("retail")} /></div>
     </div>
+    {!!f.id && !manager && <div className="muted">الكمية والأسعار بيعدّلها المدير بس.</div>}
     <div className="row" style={{ marginTop: 16 }}>
       <button className="btn grow" onClick={async () => { if (await act("saveProduct", f)) { setForm(null); say("اتحفظ الصنف ✅"); } }}>حفظ</button>
       <button className="btn ghost" onClick={() => setForm(null)}>إلغاء</button>
@@ -489,15 +496,21 @@ function Profits({ st, cur, manager }: Any) {
 function payrollRows(st: Any, month: string) {
   return st.team.map((u: Any) => {
     const att = st.attendance.filter((a: Any) => a.user_id === u.id && String(a.day).slice(0, 7) === month);
-    const hours = att.reduce((s: number, a: Any) => s + ((a.check_out ? new Date(a.check_out).getTime() : Date.now()) - new Date(a.check_in).getTime()) / 36e5, 0);
-    const overtime = att.reduce((s: number, a: Any) => { const h = ((a.check_out ? new Date(a.check_out).getTime() : Date.now()) - new Date(a.check_in).getTime()) / 36e5; return s + Math.max(0, h - Number(u.shift_hours || 0)); }, 0);
+    // سقف ساعات اليوم في حساب الفلوس: ساعات الشيفت لو متسجلة وإلا 12 ساعة،
+    // حتى لا يتضخم الراتب من سجل حضور مفتوح من أيام فاتت من غير انصراف.
+    // (العداد الحي للعرض يفضل زي ما هو؛ السقف على حساب الراتب بس.)
+    const cap = Number(u.shift_hours) > 0 ? Number(u.shift_hours) : 12;
+    const dayHours = (a: Any) => Math.min(a.check_out ? 24 : cap, Math.max(0, ((a.check_out ? new Date(a.check_out).getTime() : Date.now()) - new Date(a.check_in).getTime()) / 36e5));
+    const cappedDays = att.filter((a: Any) => !a.check_out && (Date.now() - new Date(a.check_in).getTime()) / 36e5 > cap).length;
+    const hours = att.reduce((s: number, a: Any) => s + dayHours(a), 0);
+    const overtime = att.reduce((s: number, a: Any) => s + Math.max(0, dayHours(a) - Number(u.shift_hours || 0)), 0);
     const hourly = u.salary && u.shift_hours && u.work_days ? Number(u.salary) / (Number(u.shift_hours) * Number(u.work_days)) : 0;
     const earned = hours * hourly;
     const share = monthFilter(st.sales, month).filter((s: Any) => s.user_id === u.id).reduce((s: number, x: Any) => s + Number(x.share || 0), 0);
     const manual = st.dailySales.filter((d: Any) => d.user_id === u.id && String(d.day).slice(0, 7) === month);
     const manualTotal = manual.reduce((s: number, d: Any) => s + Number(d.amount || 0), 0);
     const manualShare = manual.reduce((s: number, d: Any) => s + Number(d.share || 0), 0);
-    return { u, days: att.length, hours, overtime, hourly, earned, share, manual, manualTotal, manualShare, total: earned + share + manualShare };
+    return { u, days: att.length, hours, overtime, cappedDays, cap, hourly, earned, share, manual, manualTotal, manualShare, total: earned + share + manualShare };
   });
 }
 function Payroll({ st, cur, manager }: Any) {
@@ -511,6 +524,7 @@ function Payroll({ st, cur, manager }: Any) {
       <div className="muted">الراتب {fmt(r.u.salary)} {cur} · شيفت {fmt(r.u.shift_hours)} ساعة · {fmt(r.u.work_days)} يوم عمل · سعر الساعة {fmt(r.hourly)} {cur}</div>
       <div className="muted">حضر {r.days} يوم · {fmt(r.hours)} ساعة (إضافي {fmt(r.overtime)}) · مستحق راتب {fmt(r.earned)} {cur} · نصيب ربح أصناف {fmt(r.share)} {cur} · نصيب ربح مبيعات يدوية {fmt(r.manualShare)} {cur}</div>
       <div className="muted">مبيعات يدوية الشهر: {fmt(r.manualTotal)} {cur}{r.manual.length ? ` · متوسط اليوم ${fmt(r.manualTotal / r.manual.length)} ${cur}` : ""}</div>
+      {r.cappedDays > 0 && <div className="muted">⚠️ {r.cappedDays} يوم اتحسب بسقف {fmt(r.cap)} ساعة (حضور أطول من الشيفت أو من غير انصراف).</div>}
       {r.manual.map((d: Any) => <div key={d.id} className="muted">• {d.day}: مبيعات {fmt(d.amount)} {cur} · نسبة {fmt(d.percent)}٪ · نصيب ربح {fmt(d.share)} {cur} {d.note}</div>)}
     </div>)}
   </div>);

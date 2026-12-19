@@ -72,13 +72,14 @@ const pubUser = (u: any) => ({
 
 export async function stateFor(user: any, pharmacy: any) {
   const manager = user.role === "manager";
+  // الفلترة بـ pharmacy_id في قاعدة البيانات نفسها، لا جلب كل الصيدليات والفلترة في JS
   const [products, movements, sales, attendance, dailySales, team, reads] = await Promise.all([
-    select("products", {}).then((rows) => rows.filter((r: any) => r.pharmacy_id === pharmacy.id)),
-    select("movements", {}).then((rows) => rows.filter((r: any) => r.pharmacy_id === pharmacy.id)),
-    select("sales", {}).then((rows) => rows.filter((r: any) => r.pharmacy_id === pharmacy.id)),
-    select("attendance", {}).then((rows) => rows.filter((r: any) => r.pharmacy_id === pharmacy.id)),
-    select("daily_sales", {}).then((rows) => rows.filter((r: any) => r.pharmacy_id === pharmacy.id)),
-    select("users", {}).then((rows) => rows.filter((r: any) => r.pharmacy_id === pharmacy.id)),
+    select("products", { pharmacy_id: pharmacy.id }),
+    select("movements", { pharmacy_id: pharmacy.id }),
+    select("sales", { pharmacy_id: pharmacy.id }),
+    select("attendance", { pharmacy_id: pharmacy.id }),
+    select("daily_sales", { pharmacy_id: pharmacy.id }),
+    select("users", { pharmacy_id: pharmacy.id }),
     select("notification_reads", { user_id: user.id }),
   ]);
   const sortDesc = (a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at));
@@ -124,16 +125,24 @@ export async function handleAction(user: any, pharmacy: any, type: string, p: an
       };
       if (!data.name) err("اكتب اسم الصنف");
       if (data.barcode) {
-        const dup = (await select("products", {}).then((rows) => rows.filter((r: any) => r.pharmacy_id === pharmacy.id))).find((x: any) => x.barcode === data.barcode && x.id !== p.id);
+        const dup = (await select("products", { pharmacy_id: pharmacy.id })).find((x: any) => x.barcode === data.barcode && x.id !== p.id);
         if (dup) err("الباركود ده مستخدم لصنف تاني: " + dup.name);
       }
       if (p.id) {
         const existing = (await select("products", { id: p.id }))[0];
         if (!existing || existing.pharmacy_id !== pharmacy.id) err("الصنف مش موجود");
-        if (!manager && data.wholesale === undefined) delete (data as any).wholesale;
+        if (!manager) {
+          // الدكتور يعدّل الاسم/الفئة/الصلاحية/المورد/الباركود بس؛
+          // الكمية والحد الأدنى والأسعار للمدير فقط (منع تضخيم العمولة بتعديل السعر قبل البيع)
+          data.qty = existing.qty; data.min_stock = existing.min_stock;
+          data.retail = existing.retail; delete (data as any).wholesale;
+        }
         await update("products", p.id, data);
       }
-      else await insert("products", data);
+      else {
+        if (!manager) (data as any).wholesale = null;
+        await insert("products", data);
+      }
       return { ok: true };
     }
     case "deleteProduct": {
@@ -146,12 +155,17 @@ export async function handleAction(user: any, pharmacy: any, type: string, p: an
       const prod = (await select("products", { id: p.id }))[0];
       if (!prod || prod.pharmacy_id !== pharmacy.id) err("الصنف مش موجود");
       const delta = Number(p.delta || 0);
+      const kind = p.kind || (delta < 0 ? "بيع" : "استلام");
+      // الاستلام (أي زيادة في المخزون) للمدير بس، حتى لا يُعاد بيع نفس العلبة لعمولة متكررة
+      if (kind === "استلام" || delta > 0) needManager();
+      if (delta < 0 && kind === "بيع" && prod.expiry && String(prod.expiry).slice(0, 10) < dayIn(TZ[pharmacy.country]))
+        err(`الصنف «${prod.name}» منتهي الصلاحية (${String(prod.expiry).slice(0, 10)}) — ما ينفعش يتباع`);
       const newQty = Math.max(0, Number(prod.qty) + delta);
       const applied = newQty - Number(prod.qty);
       await update("products", prod.id, { qty: newQty });
-      await insert("movements", { pharmacy_id: pharmacy.id, user_id: user.id, product_id: prod.id, product_name: prod.name, kind: p.kind || (delta < 0 ? "بيع" : "استلام"), qty_change: applied });
+      await insert("movements", { pharmacy_id: pharmacy.id, user_id: user.id, product_id: prod.id, product_name: prod.name, kind, qty_change: applied });
       let share: number | null = null;
-      if (delta < 0 && (p.kind || "بيع") === "بيع") {
+      if (delta < 0 && kind === "بيع") {
         const qty = Math.abs(applied);
         const profit = prod.retail != null && prod.wholesale != null ? (Number(prod.retail) - Number(prod.wholesale)) * qty : 0;
         const percent = Number(user.profit_percent || 0);
@@ -169,6 +183,8 @@ export async function handleAction(user: any, pharmacy: any, type: string, p: an
       return { ok: true };
     }
     case "loadSamples": {
+      const existing = await select("products", { pharmacy_id: pharmacy.id });
+      if (existing.length) err("الصيدلية فيها أصناف أصلًا — الأصناف التجريبية بتتحمّل بس لو المخزون فاضي");
       const eg = pharmacy.country === "eg";
       const samples = eg ? SAMPLES_EG : SAMPLES_SA;
       for (const s of samples) await insert("products", { pharmacy_id: pharmacy.id, ...s });

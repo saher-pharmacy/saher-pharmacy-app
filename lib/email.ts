@@ -36,11 +36,13 @@ const codeHash = (userId: string, code: string) =>
 
 export class EmailError extends Error { status: number; constructor(m: string, status = 503) { super(m); this.status = status; } }
 
+const escapeHtml = (s: string) => String(s).replace(/[&<>"']/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
 const subject = "رمز تأكيد حسابك في ساهر صيدليتي";
 const htmlBody = (name: string, code: string) =>
   `<div dir="rtl" style="font-family:sans-serif;text-align:right">
         <h2>ساهر صيدليتي</h2>
-        <p>أهلًا ${name}، رمز تأكيد حسابك هو:</p>
+        <p>أهلًا ${escapeHtml(name)}، رمز تأكيد حسابك هو:</p>
         <p style="font-size:32px;font-weight:bold;letter-spacing:6px" dir="ltr">${code}</p>
         <p>الرمز صالح لمدة 10 دقائق. لو ما طلبتش الرمز ده تجاهل الرسالة.</p></div>`;
 const textBody = (code: string) =>

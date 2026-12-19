@@ -24,7 +24,8 @@ export async function select(table: string, filters: Record<string, any> = {}): 
   if (!sb) return mem[table].filter((r) => Object.entries(filters).every(([k, v]) => r[k] === v));
   let q: any = sb.from(table).select(table === "users" ? "id,pharmacy_id,name,mobile,email,email_verified,password_hash,role,disabled,profit_percent,salary,shift_hours,work_days,job_title,created_at" : "*");
   for (const [k, v] of Object.entries(filters)) q = q.eq(k, v);
-  const { data, error } = await q;
+  // Supabase/PostgREST يقطع الرد عند 1000 صف افتراضيًا؛ نرفع الحد حتى لا تختفي بيانات
+  const { data, error } = await q.range(0, 9999);
   if (error) throw new Error(error.message);
   return data ?? [];
 }

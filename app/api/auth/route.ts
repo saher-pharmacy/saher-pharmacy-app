@@ -49,10 +49,8 @@ export async function POST(req: NextRequest) {
       if (p.role === "doctor") {
         pharmacy = (await select("pharmacies", { invite_code: String(p.inviteCode || "").trim().toUpperCase() }))[0];
         if (!pharmacy) return bad("كود الدعوة غلط — اتأكد منه من المدير");
-        if (pharmacy.country !== norm.country) return bad("رقم الموبايل لازم يكون من بلد الصيدلية");
       } else {
         if (!String(p.pharmacyName || "").trim()) return bad("اكتب اسم الصيدلية");
-        if ((p.country === "sa" ? "sa" : "eg") !== norm.country) return bad("رقم الموبايل لازم يكون من بلد الصيدلية اللي اخترتها");
         pharmacy = await insert("pharmacies", { name: p.pharmacyName, country: p.country === "sa" ? "sa" : "eg", invite_code: inviteCode(), trial_started_at: new Date().toISOString(), subscription_active: false });
       }
       const user = await insert("users", { pharmacy_id: pharmacy.id, name: p.name, mobile: norm.mobile, email, email_verified: false, password_hash: hashPassword(p.password), role: p.role === "doctor" ? "doctor" : "manager", disabled: false, profit_percent: 0, salary: 0, shift_hours: 0, work_days: 0 });

@@ -72,11 +72,11 @@ const pubUser = (u: any) => ({
 export async function stateFor(user: any, pharmacy: any) {
   const manager = user.role === "manager";
   const [products, movements, sales, attendance, dailySales, team, reads] = await Promise.all([
-    select("products", { pharmacy_id: pharmacy.id }),
-    select("movements", { pharmacy_id: pharmacy.id }),
-    select("sales", { pharmacy_id: pharmacy.id }),
-    select("attendance", { pharmacy_id: pharmacy.id }),
-    select("daily_sales", { pharmacy_id: pharmacy.id }),
+    select("products", {}).then((rows) => rows.filter((r: any) => r.pharmacy_id === pharmacy.id)),
+    select("movements", {}).then((rows) => rows.filter((r: any) => r.pharmacy_id === pharmacy.id)),
+    select("sales", {}).then((rows) => rows.filter((r: any) => r.pharmacy_id === pharmacy.id)),
+    select("attendance", {}).then((rows) => rows.filter((r: any) => r.pharmacy_id === pharmacy.id)),
+    select("daily_sales", {}).then((rows) => rows.filter((r: any) => r.pharmacy_id === pharmacy.id)),
     select("users", {}).then((rows) => rows.filter((r: any) => r.pharmacy_id === pharmacy.id)),
     select("notification_reads", { user_id: user.id }),
   ]);
@@ -118,7 +118,7 @@ export async function handleAction(user: any, pharmacy: any, type: string, p: an
       };
       if (!data.name) err("اكتب اسم الصنف");
       if (data.barcode) {
-        const dup = (await select("products", { pharmacy_id: pharmacy.id })).find((x: any) => x.barcode === data.barcode && x.id !== p.id);
+        const dup = (await select("products", {}).then((rows) => rows.filter((r: any) => r.pharmacy_id === pharmacy.id))).find((x: any) => x.barcode === data.barcode && x.id !== p.id);
         if (dup) err("الباركود ده مستخدم لصنف تاني: " + dup.name);
       }
       if (p.id) { if (!manager && data.wholesale === undefined) delete (data as any).wholesale; await update("products", p.id, data); }

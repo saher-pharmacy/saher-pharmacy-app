@@ -302,20 +302,21 @@ function Products({ st, act, say, cur, manager }: Any) {
       {manager && <div className="card"><div className="kpi">{st.team.length}</div><div className="muted">عدد الفريق</div></div>}
       {manager && <div className="card"><div className="kpi">{fmt((st.dailySales || []).filter((d: Any) => d.day === new Date().toLocaleDateString("en-CA", { timeZone: st.pharmacy.country === "EG" ? "Africa/Cairo" : "Asia/Riyadh" })).reduce((s: number, d: Any) => s + Number(d.amount || 0), 0))} {cur}</div><div className="muted">مبيعات اليوم</div></div>}
     </div>
-    <div className="card">
-      <div className="row">
-        <input className="inp grow" placeholder="ابحث بالاسم أو الباركود…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <button className="btn" onClick={scan}>📷 مسح باركود</button>
-        <button className="btn ghost" onClick={() => setForm({})}>➕ صنف جديد</button>
+    <div className="card" style={{ padding: 10 }}>
+      <div style={{ display: "flex", gap: 8 }}>
+        <input className="inp" style={{ flex: 1, borderRadius: 14 }} placeholder="ابحث بالاسم أو رقم الباركود…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className="btn" style={{ borderRadius: 14 }} onClick={scan}>📷 مسح</button>
       </div>
-      <div className="row" style={{ marginTop: 10 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 8, marginTop: 8 }}>
         {[["all", "الكل"], ["low", "النواقص"], ["exp", "قرب الانتهاء"], ["expired", "المنتهي"]].map(([k, l]) =>
-          <button key={k} className={"tab" + (filter === k ? " on" : "")} onClick={() => setFilter(k)}>{l}</button>)}
-        <span className="grow" />
-        {manager && <label className="btn ghost" style={{ margin: 0 }}>استيراد CSV<input type="file" accept=".csv" hidden onChange={(e) => e.target.files?.[0] && importCSV(e.target.files[0])} /></label>}
-        <button className="btn ghost" onClick={() => downloadCSV("الأصناف.csv", [["الاسم", "الباركود", "الفئة", "الكمية", "الحد الأدنى", "الصلاحية", "المورد", "سعر شراء الجملة", "سعر بيع الجمهور"], ...st.products.map((p: Any) => [p.name, p.barcode, p.category, p.qty, p.min_stock, p.expiry || "", p.supplier, p.wholesale ?? "", p.retail ?? ""])])}>تصدير CSV</button>
-        {!st.products.length && <button className="btn ghost" onClick={async () => { await act("loadSamples"); say("اتحمّلت أصناف تجريبية"); }}>تحميل أصناف تجريبية</button>}
+          <button key={k} className={"tab" + (filter === k ? " on" : "")} style={{ borderRadius: 14, padding: "10px 4px" }} onClick={() => setFilter(k)}>{l}</button>)}
       </div>
+      <div style={{ display: "grid", gridTemplateColumns: manager ? "2fr 1fr 1fr" : "1fr", gap: 8, marginTop: 8 }}>
+        <button className="btn" style={{ borderRadius: 14 }} onClick={() => setForm({})}>➕ صنف جديد</button>
+        {manager && <label className="btn ghost" style={{ margin: 0, borderRadius: 14, textAlign: "center" }}>استيراد<input type="file" accept=".csv" hidden onChange={(e) => e.target.files?.[0] && importCSV(e.target.files[0])} /></label>}
+        {manager && <button className="btn ghost" style={{ borderRadius: 14 }} onClick={() => downloadCSV("الأصناف.csv", [["الاسم", "الباركود", "الفئة", "الكمية", "الحد الأدنى", "الصلاحية", "المورد", "سعر شراء الجملة", "سعر بيع الجمهور"], ...st.products.map((p: Any) => [p.name, p.barcode, p.category, p.qty, p.min_stock, p.expiry || "", p.supplier, p.wholesale ?? "", p.retail ?? ""])])}>تصدير</button>}
+      </div>
+      {!st.products.length && <button className="btn ghost" style={{ borderRadius: 14, width: "100%", marginTop: 8 }} onClick={async () => { await act("loadSamples"); say("اتحمّلت أصناف تجريبية"); }}>تحميل أصناف تجريبية</button>}
     </div>
     {list.map((p: Any) => { const [label, cls] = status(p); const profit = p.wholesale != null && p.retail != null ? Number(p.retail) - Number(p.wholesale) : null; return (
       <div className="card" key={p.id}>

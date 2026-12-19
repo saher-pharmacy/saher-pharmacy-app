@@ -1,0 +1,57 @@
+import { createClient } from "@supabase/supabase-js";
+import crypto from "crypto";
+
+// طبقة بيانات بسيطة: Supabase عند توفر المتغيرات، وذاكرة مؤقتة للتطوير المحلي فقط.
+const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+export const usingSupabase = Boolean(url && key);
+const sb = usingSupabase ? createClient(url!, key!, { auth: { persistSession: false } }) : null;
+
+type Row = Record<string, any>;
+const mem: Record<string, Row[]> = ((globalThis as any).__saherMem ??= {
+  pharmacies: [], users: [], sessions: [], products: [], movements: [],
+  sales: [], attendance: [], daily_sales: [], notification_reads: [],
+});
+
+export const uid = () => crypto.randomUUID();
+export const nowISO = () => new Date().toISOString();
+
+export async function select(table: string, filters: Record<string, any> = {}): Promise<Row[]> {
+  if (!sb) return mem[table].filter((r) => Object.entries(filters).every(([k, v]) => r[k] === v));
+  let q: any = sb.from(table).select("*");
+  for (const [k, v] of Object.entries(filters)) q = q.eq(k, v);
+  const { data, error } = await q;
+  if (error) throw new Error(error.message);
+  return data ?? [];
+}
+export async function insert(table: string, row: Row): Promise<Row> {
+  const full = { id: row.id ?? uid(), created_at: row.created_at ?? nowISO(), ...row };
+  if (!sb) { mem[table].push(full); return full; }
+  const { data, error } = await sb.from(table).insert(full).select().single();
+  if (error) throw new Error(error.message);
+  return data;
+}
+export async function update(table: string, id: string, patch: Row): Promise<void> {
+  if (!sb) { const r = mem[table].find((x) => x.id === id); if (r) Object.assign(r, patch); return; }
+  const { error } = await sb.from(table).update(patch).eq("id", id);
+  if (error) throw new Error(error.message);
+}
+export async function updateWhere(table: string, filters: Record<string, any>, patch: Row): Promise<void> {
+  if (!sb) { mem[table].forEach((r) => { if (Object.entries(filters).every(([k, v]) => r[k] === v)) Object.assign(r, patch); }); return; }
+  let q: any = sb.from(table).update(patch);
+  for (const [k, v] of Object.entries(filters)) q = q.eq(k, v);
+  const { error } = await q;
+  if (error) throw new Error(error.message);
+}
+export async function remove(table: string, id: string): Promise<void> {
+  if (!sb) { mem[table] = mem[table].filter((x) => x.id !== id); return; }
+  const { error } = await sb.from(table).delete().eq("id", id);
+  if (error) throw new Error(error.message);
+}
+export async function removeWhere(table: string, filters: Record<string, any>): Promise<void> {
+  if (!sb) { mem[table] = mem[table].filter((r) => !Object.entries(filters).every(([k, v]) => r[k] === v)); return; }
+  let q: any = sb.from(table).delete();
+  for (const [k, v] of Object.entries(filters)) q = q.eq(k, v);
+  const { error } = await q;
+  if (error) throw new Error(error.message);
+}

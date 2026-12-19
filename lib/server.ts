@@ -1,0 +1,219 @@
+import crypto from "crypto";
+import { select, insert, update, remove, removeWhere, uid, nowISO } from "./db";
+
+export const TZ: Record<string, string> = { eg: "Africa/Cairo", sa: "Asia/Riyadh" };
+export const dayIn = (tz: string, d = new Date()) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+
+export function normalizeMobile(raw: string): { mobile: string; country: "eg" | "sa" } | null {
+  let s = String(raw || "").replace(/[\s-]/g, "");
+  if (s.startsWith("0020")) s = "+20" + s.slice(4);
+  if (s.startsWith("00966")) s = "+966" + s.slice(5);
+  if (/^\+201[0125]\d{8}$/.test(s)) return { mobile: "0" + s.slice(3), country: "eg" };
+  if (/^01[0125]\d{8}$/.test(s)) return { mobile: s, country: "eg" };
+  if (/^\+9665\d{8}$/.test(s)) return { mobile: "0" + s.slice(4), country: "sa" };
+  if (/^05\d{8}$/.test(s)) return { mobile: s, country: "sa" };
+  return null;
+}
+
+export function hashPassword(pw: string) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  return salt + ":" + crypto.scryptSync(pw, salt, 64).toString("hex");
+}
+export function verifyPassword(pw: string, stored: string) {
+  const [salt, hash] = String(stored).split(":");
+  if (!salt || !hash) return false;
+  const calc = crypto.scryptSync(pw, salt, 64);
+  return crypto.timingSafeEqual(calc, Buffer.from(hash, "hex"));
+}
+const tokenHash = (t: string) => crypto.createHash("sha256").update(t).digest("hex");
+
+export async function createSession(userId: string) {
+  const token = crypto.randomBytes(32).toString("hex");
+  await insert("sessions", { id: tokenHash(token), token_hash: tokenHash(token), user_id: userId, expires_at: new Date(Date.now() + 30 * 864e5).toISOString() });
+  return token;
+}
+export async function userFromToken(token: string | null) {
+  if (!token) return null;
+  const rows = await select("sessions", { token_hash: tokenHash(token) });
+  const s = rows[0];
+  if (!s || new Date(s.expires_at) < new Date()) return null;
+  const users = await select("users", { id: s.user_id });
+  const user = users[0];
+  if (!user || user.disabled) return null;
+  const ph = (await select("pharmacies", { id: user.pharmacy_id }))[0];
+  return { user, pharmacy: ph };
+}
+export async function destroySession(token: string) {
+  await removeWhere("sessions", { token_hash: tokenHash(token) });
+}
+
+export async function recordCheckIn(user: any, pharmacy: any) {
+  const day = dayIn(TZ[pharmacy.country]);
+  const existing = (await select("attendance", { user_id: user.id, day }))[0];
+  if (!existing) await insert("attendance", { pharmacy_id: pharmacy.id, user_id: user.id, day, check_in: nowISO(), check_out: null });
+  return !existing;
+}
+export async function recordCheckOut(user: any, pharmacy: any) {
+  const day = dayIn(TZ[pharmacy.country]);
+  const existing = (await select("attendance", { user_id: user.id, day }))[0];
+  if (existing) await update("attendance", existing.id, { check_out: nowISO() });
+}
+
+export const trialInfo = (_pharmacy: any) => ({ daysLeft: 0, active: true, subscribed: true }); // التجربة/الاشتراك مؤجلان — التطبيق مفتوح بالكامل حاليًا
+
+const pubUser = (u: any) => ({
+  id: u.id, name: u.name, mobile: u.mobile, role: u.role, disabled: !!u.disabled,
+  profit_percent: Number(u.profit_percent || 0), salary: Number(u.salary || 0),
+  shift_hours: Number(u.shift_hours || 0), work_days: Number(u.work_days || 0),
+});
+
+export async function stateFor(user: any, pharmacy: any) {
+  const manager = user.role === "manager";
+  const [products, movements, sales, attendance, dailySales, team, reads] = await Promise.all([
+    select("products", { pharmacy_id: pharmacy.id }),
+    select("movements", { pharmacy_id: pharmacy.id }),
+    select("sales", { pharmacy_id: pharmacy.id }),
+    select("attendance", { pharmacy_id: pharmacy.id }),
+    select("daily_sales", { pharmacy_id: pharmacy.id }),
+    select("users", { pharmacy_id: pharmacy.id }),
+    select("notification_reads", { user_id: user.id }),
+  ]);
+  const sortDesc = (a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at));
+  return {
+    me: pubUser(user),
+    pharmacy: { id: pharmacy.id, name: pharmacy.name, country: pharmacy.country, invite_code: manager ? pharmacy.invite_code : null },
+    trial: trialInfo(pharmacy),
+    serverNow: nowISO(),
+    products: products.map((p: any) => ({ ...p, wholesale: manager ? p.wholesale : null })),
+    movements: movements.sort(sortDesc).slice(0, 300),
+    sales: (manager ? sales : sales.filter((s: any) => s.user_id === user.id))
+      .map((s: any) => ({ ...s, wholesale: manager ? s.wholesale : null, profit: manager ? s.profit : null }))
+      .sort(sortDesc),
+    attendance: (manager ? attendance : attendance.filter((a: any) => a.user_id === user.id))
+      .sort((a: any, b: any) => String(b.day).localeCompare(String(a.day))),
+    dailySales: (manager ? dailySales : dailySales.filter((d: any) => d.user_id === user.id))
+      .sort((a: any, b: any) => String(b.day).localeCompare(String(a.day))),
+    team: manager ? team.map(pubUser) : [pubUser(user)],
+    readAlerts: reads.map((r: any) => r.alert_key),
+  };
+}
+
+export class ApiError extends Error { status = 400; }
+const err = (m: string) => { throw new ApiError(m); };
+
+export async function handleAction(user: any, pharmacy: any, type: string, p: any = {}) {
+  const manager = user.role === "manager";
+  const needManager = () => { if (!manager) err("الصلاحية دي للمدير بس"); };
+
+  switch (type) {
+    case "saveProduct": {
+      const data = {
+        pharmacy_id: pharmacy.id, name: String(p.name || "").trim(), barcode: String(p.barcode || ""),
+        category: String(p.category || ""), qty: Number(p.qty || 0), min_stock: Number(p.min_stock || 0),
+        expiry: p.expiry || null, supplier: String(p.supplier || ""),
+        retail: p.retail === "" || p.retail == null ? null : Number(p.retail),
+        wholesale: manager ? (p.wholesale === "" || p.wholesale == null ? null : Number(p.wholesale)) : undefined,
+      };
+      if (!data.name) err("اكتب اسم الصنف");
+      if (data.barcode) {
+        const dup = (await select("products", { pharmacy_id: pharmacy.id })).find((x: any) => x.barcode === data.barcode && x.id !== p.id);
+        if (dup) err("الباركود ده مستخدم لصنف تاني: " + dup.name);
+      }
+      if (p.id) { if (!manager && data.wholesale === undefined) delete (data as any).wholesale; await update("products", p.id, data); }
+      else await insert("products", data);
+      return { ok: true };
+    }
+    case "deleteProduct": needManager(); await remove("products", p.id); return { ok: true };
+    case "adjustQty": {
+      const prod = (await select("products", { id: p.id }))[0];
+      if (!prod || prod.pharmacy_id !== pharmacy.id) err("الصنف مش موجود");
+      const delta = Number(p.delta || 0);
+      const newQty = Math.max(0, Number(prod.qty) + delta);
+      const applied = newQty - Number(prod.qty);
+      await update("products", prod.id, { qty: newQty });
+      await insert("movements", { pharmacy_id: pharmacy.id, user_id: user.id, product_id: prod.id, product_name: prod.name, kind: p.kind || (delta < 0 ? "بيع" : "استلام"), qty_change: applied });
+      let share: number | null = null;
+      if (delta < 0 && (p.kind || "بيع") === "بيع") {
+        const qty = Math.abs(applied);
+        const profit = prod.retail != null && prod.wholesale != null ? (Number(prod.retail) - Number(prod.wholesale)) * qty : 0;
+        const percent = Number(user.profit_percent || 0);
+        share = Math.round(profit * percent) / 100;
+        await insert("sales", { pharmacy_id: pharmacy.id, user_id: user.id, product_name: prod.name, qty, retail: prod.retail, wholesale: prod.wholesale, profit, percent, share });
+      }
+      return { ok: true, share };
+    }
+    case "importProducts": {
+      needManager();
+      for (const r of (p.rows || []).slice(0, 1000)) {
+        if (!r.name) continue;
+        await insert("products", { pharmacy_id: pharmacy.id, name: r.name, barcode: r.barcode || "", category: r.category || "", qty: Number(r.qty || 0), min_stock: Number(r.min_stock || 0), expiry: r.expiry || null, supplier: r.supplier || "", wholesale: r.wholesale === "" ? null : Number(r.wholesale), retail: r.retail === "" ? null : Number(r.retail) });
+      }
+      return { ok: true };
+    }
+    case "loadSamples": {
+      const eg = pharmacy.country === "eg";
+      const samples = eg ? SAMPLES_EG : SAMPLES_SA;
+      for (const s of samples) await insert("products", { pharmacy_id: pharmacy.id, ...s });
+      return { ok: true };
+    }
+    case "markAlertRead":
+      await insert("notification_reads", { id: uid(), user_id: user.id, alert_key: String(p.key) }).catch(() => {});
+      return { ok: true };
+    case "setProfitPercent": {
+      needManager();
+      const v = Math.min(100, Math.max(0, Number(p.percent || 0)));
+      await update("users", p.userId, { profit_percent: v });
+      return { ok: true, percent: v };
+    }
+    case "setSalary": {
+      needManager();
+      await update("users", p.userId, { salary: Number(p.salary || 0), shift_hours: Number(p.shift_hours || 0), work_days: Number(p.work_days || 0) });
+      return { ok: true };
+    }
+    case "setDailySales": {
+      needManager();
+      const day = p.day || dayIn(TZ[pharmacy.country]);
+      const existing = (await select("daily_sales", { user_id: p.userId, day }))[0];
+      if (existing) await update("daily_sales", existing.id, { amount: Number(p.amount || 0), note: p.note || "" });
+      else await insert("daily_sales", { pharmacy_id: pharmacy.id, user_id: p.userId, day, amount: Number(p.amount || 0), note: p.note || "" });
+      return { ok: true };
+    }
+    case "deleteDailySales": needManager(); await remove("daily_sales", p.id); return { ok: true };
+    case "setDisabled": {
+      needManager();
+      await update("users", p.userId, { disabled: !!p.disabled });
+      if (p.disabled) await removeWhere("sessions", { user_id: p.userId });
+      return { ok: true };
+    }
+    case "regenerateInvite": {
+      needManager();
+      const code = inviteCode();
+      await update("pharmacies", pharmacy.id, { invite_code: code });
+      return { ok: true, code };
+    }
+    case "changePassword": {
+      if (!verifyPassword(String(p.current || ""), user.password_hash)) err("كلمة المرور الحالية غلط");
+      if (String(p.next || "").length < 8) err("كلمة المرور الجديدة 8 حروف على الأقل");
+      await update("users", user.id, { password_hash: hashPassword(String(p.next)) });
+      return { ok: true };
+    }
+    default: err("طلب غير معروف");
+  }
+}
+
+export const inviteCode = () => Array.from({ length: 8 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[crypto.randomInt(32)]).join("");
+
+const soon = (days: number) => new Date(Date.now() + days * 864e5).toISOString().slice(0, 10);
+const SAMPLES_SA = [
+  { name: "بنادول 500 مجم", barcode: "6281001001010", category: "مسكنات", qty: 42, min_stock: 10, expiry: soon(240), supplier: "نوفا", wholesale: 9.5, retail: 13.65 },
+  { name: "فيتامين د3 1000", barcode: "6281001002024", category: "فيتامينات", qty: 4, min_stock: 8, expiry: soon(25), supplier: "نوفا", wholesale: 32, retail: 45 },
+  { name: "أوجمنتين 1 جم", barcode: "6281001003038", category: "مضادات حيوية", qty: 0, min_stock: 6, expiry: soon(180), supplier: "الدواء", wholesale: 58, retail: 76 },
+  { name: "كريم مرطب", barcode: "6281001004042", category: "عناية بالبشرة", qty: 15, min_stock: 5, expiry: soon(-5), supplier: "بيوديرما", wholesale: 70, retail: 99 },
+];
+const SAMPLES_EG = [
+  { name: "بنادول 500 مجم", barcode: "6221001001017", category: "مسكنات", qty: 42, min_stock: 10, expiry: soon(240), supplier: "ابن سينا فارما", wholesale: 38, retail: 55 },
+  { name: "فيتامين د3 1000", barcode: "6221001002021", category: "فيتامينات", qty: 4, min_stock: 8, expiry: soon(25), supplier: "المتحدة", wholesale: 120, retail: 170 },
+  { name: "أوجمنتين 1 جم", barcode: "6221001003035", category: "مضادات حيوية", qty: 0, min_stock: 6, expiry: soon(180), supplier: "فارما أوفرسيز", wholesale: 210, retail: 285 },
+  { name: "كريم مرطب", barcode: "6221001004049", category: "عناية بالبشرة", qty: 15, min_stock: 5, expiry: soon(-5), supplier: "المتحدة", wholesale: 260, retail: 360 },
+];

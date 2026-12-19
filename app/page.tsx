@@ -1,0 +1,449 @@
+"use client";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+type Any = Record<string, any>;
+const CUR: Any = { eg: "جنيه", sa: "ريال" };
+const fmt = (n: any) => Number(n || 0).toLocaleString("ar-EG", { maximumFractionDigits: 2 });
+const todayLocal = () => new Date().toLocaleDateString("en-CA");
+
+function Logo() {
+  return (<div className="logo" aria-label="لوجو ساهر صيدليتي">
+    <svg width="44" height="44" viewBox="0 0 48 48" fill="none"><path d="M4 24C10 13 17 8 24 8s14 5 20 16c-6 11-13 16-20 16S10 35 4 24Z" fill="#fff"/><circle cx="24" cy="24" r="9" fill="#0e7a5f"/><path d="M22 18h4v4h4v4h-4v4h-4v-4h-4v-4h4z" fill="#fff"/></svg>
+  </div>);
+}
+function Counter({ from, to }: { from: string; to?: string | null }) {
+  const [, setTick] = useState(0);
+  useEffect(() => { if (to) return; const i = setInterval(() => setTick((t) => t + 1), 1000); return () => clearInterval(i); }, [to]);
+  const secs = Math.max(0, Math.floor(((to ? new Date(to).getTime() : Date.now()) - new Date(from).getTime()) / 1000));
+  const h = String(Math.floor(secs / 3600)).padStart(2, "0"), m = String(Math.floor(secs % 3600 / 60)).padStart(2, "0"), s = String(secs % 60).padStart(2, "0");
+  return <span className={"counter" + (to ? " done" : "")}>⏱ {h}:{m}:{s}</span>;
+}
+function downloadCSV(name: string, rows: any[][]) {
+  const csv = "﻿" + rows.map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = name; a.click();
+}
+
+export default function Page() {
+  const [token, setToken] = useState<string | null>(null);
+  const [st, setSt] = useState<Any | null>(null);
+  const [tab, setTab] = useState("products");
+  const [toast, setToast] = useState("");
+  const [menu, setMenu] = useState(false);
+  const [dark, setDark] = useState(false);
+  const say = (m: string) => { setToast(m); setTimeout(() => setToast(""), 4200); };
+
+  useEffect(() => { setToken(localStorage.getItem("saher_token")); const d = localStorage.getItem("saher_dark") === "1"; setDark(d); document.body.classList.toggle("dark", d); }, []);
+  const load = useCallback(async (t = token) => {
+    if (!t) return;
+    const r = await fetch("/api/state", { headers: { Authorization: "Bearer " + t } });
+    if (r.ok) setSt(await r.json()); else { localStorage.removeItem("saher_token"); setToken(null); }
+  }, [token]);
+  useEffect(() => { load(); }, [load]);
+
+  const act = async (type: string, payload: Any = {}) => {
+    const r = await fetch("/api/action", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ type, payload }) });
+    const j = await r.json();
+    if (!r.ok) { say(j.error || "حصل خطأ"); return null; }
+    await load(); return j;
+  };
+  const logout = async () => {
+    await fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ mode: "logout" }) });
+    localStorage.removeItem("saher_token"); setToken(null); setSt(null); say("اتسجلت بصمة انصرافك، مع السلامة 👋");
+  };
+
+  if (!token) return <Auth onDone={(t: string, msg?: string) => { localStorage.setItem("saher_token", t); setToken(t); if (msg) say(msg); }} toast={toast} />;
+  if (!st) return <div className="wrap"><p>بيحمّل ساهر صيدليتي…</p>{toast && <div className="toast">{toast}</div>}</div>;
+
+  const manager = st.me.role === "manager";
+  const cur = CUR[st.pharmacy.country];
+  const alerts = buildAlerts(st);
+  const unread = alerts.filter((a) => !st.readAlerts.includes(a.key)).length;
+  const tabs = [["products", "📦 الأصناف"], ["alerts", `🔔 التنبيهات${unread ? " (" + unread + ")" : ""}`], ["reorder", "📋 إعادة الطلب"], ["movements", "🔄 الحركات"], ["attendance", "🕐 الحضور"], ["profits", "💰 الربح"], ["payroll", "🧾 الرواتب"], ...(manager ? [["team", "👥 الفريق"]] : [])];
+
+  return (<div className="wrap">
+    <header className="row" style={{ position: "relative" }}>
+      <Logo />
+      <div className="grow">
+        <h1 style={{ margin: 0, fontSize: 26 }}>ساهر صيدليتي</h1>
+        <div className="muted">ساهر على نواقصك وصلاحيتك</div>
+        <div className="muted">{st.me.name} · <span className="badge">{manager ? "مدير" : "دكتور"}</span> · {st.pharmacy.name} · {st.me.mobile}</div>
+      </div>
+      <button className="btn ghost" onClick={() => setMenu(!menu)}>القائمة {unread ? `(${unread})` : ""} ☰</button>
+      {menu && <div className="menu">
+        <button onClick={() => { setTab("alerts"); setMenu(false); }}>🔔 التنبيهات {unread ? `(${unread})` : ""}</button>
+        <button onClick={() => { setTab("settings"); setMenu(false); }}>⚙️ الإعدادات</button>
+        <button onClick={() => { const d = !dark; setDark(d); localStorage.setItem("saher_dark", d ? "1" : "0"); document.body.classList.toggle("dark", d); }}>{dark ? "☀️ الوضع النهاري" : "🌙 الوضع الليلي"}</button>
+        <button style={{ color: "#a33b2e" }} onClick={logout}>🚪 تسجيل خروج (بصمة انصراف)</button>
+      </div>}
+    </header>
+
+    <nav className="tabs">{tabs.map(([k, label]) => <button key={k} className={"tab" + (tab === k ? " on" : "")} onClick={() => setTab(k)}>{label}</button>)}</nav>
+
+    {tab === "products" && <Products st={st} act={act} say={say} cur={cur} manager={manager} />}
+    {tab === "alerts" && <Alerts st={st} alerts={alerts} act={act} say={say} />}
+    {tab === "reorder" && <Reorder st={st} say={say} />}
+    {tab === "movements" && <Movements st={st} />}
+    {tab === "attendance" && <Attendance st={st} manager={manager} />}
+    {tab === "profits" && <Profits st={st} cur={cur} manager={manager} />}
+    {tab === "payroll" && <Payroll st={st} cur={cur} manager={manager} />}
+    {tab === "team" && manager && <Team st={st} act={act} say={say} cur={cur} />}
+    {tab === "settings" && <Settings st={st} act={act} say={say} manager={manager} />}
+    {toast && <div className="toast">{toast}</div>}
+  </div>);
+}
+
+function buildAlerts(st: Any) {
+  const out: Any[] = []; const now = Date.now();
+  for (const p of st.products) {
+    const days = p.expiry ? Math.ceil((new Date(p.expiry).getTime() - now) / 864e5) : null;
+    if (days !== null && days < 0) out.push({ key: p.id + ":expired", sev: 0, text: `منتهي الصلاحية: ${p.name} (من ${-days} يوم)` });
+    else if (days !== null && days <= 30) out.push({ key: p.id + ":exp30", sev: 1, text: `قرب ينتهي: ${p.name} — باقي ${days} يوم على الصلاحية` });
+    else if (days !== null && days <= 90) out.push({ key: p.id + ":exp90", sev: 3, text: `صلاحية قربت: ${p.name} — باقي ${days} يوم` });
+    if (Number(p.qty) <= 0) out.push({ key: p.id + ":out", sev: 1, text: `نفد من المخزون: ${p.name}` });
+    else if (Number(p.qty) <= Number(p.min_stock)) out.push({ key: p.id + ":low", sev: 2, text: `قرب يخلص: ${p.name} — باقي ${fmt(p.qty)} بس` });
+  }
+  return out.sort((a, b) => a.sev - b.sev);
+}
+
+function Auth({ onDone, toast }: Any) {
+  const [mode, setMode] = useState("login");
+  const [role, setRole] = useState("manager");
+  const [country, setCountry] = useState("eg");
+  const [f, setF] = useState<Any>({});
+  const [err, setErr] = useState("");
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const submit = async () => {
+    setErr("");
+    const r = await fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode, role, country, ...f }) });
+    const j = await r.json();
+    if (!r.ok) return setErr(j.error);
+    onDone(j.token, j.isNewCheckIn ? "أهلًا بيك — اتسجلت بصمة حضورك النهاردة ✅" : "أهلًا بعودتك 👋");
+  };
+  return (<div className="wrap" style={{ maxWidth: 460 }}>
+    <div style={{ textAlign: "center", margin: "26px 0" }}><div style={{ display: "grid", placeItems: "center" }}><Logo /></div>
+      <h1 style={{ margin: "10px 0 2px" }}>ساهر صيدليتي</h1><div className="muted">ساهر على نواقصك وصلاحيتك</div>
+</div>
+    <div className="card">
+      <div className="row">
+        <button className={"btn grow" + (mode === "login" ? "" : " ghost")} onClick={() => setMode("login")}>تسجيل دخول</button>
+        <button className={"btn grow" + (mode === "register" ? "" : " ghost")} onClick={() => setMode("register")}>حساب جديد</button>
+      </div>
+      {mode === "register" && <>
+        <label>بلد الصيدلية</label>
+        <div className="row">
+          <button className={"btn grow" + (country === "eg" ? "" : " ghost")} onClick={() => setCountry("eg")}>🇪🇬 مصر — جنيه</button>
+          <button className={"btn grow" + (country === "sa" ? "" : " ghost")} onClick={() => setCountry("sa")}>🇸🇦 السعودية — ريال</button>
+        </div>
+        <label>أنا</label>
+        <div className="row">
+          <button className={"btn grow" + (role === "manager" ? "" : " ghost")} onClick={() => setRole("manager")}>مدير (أنشئ صيدليتي)</button>
+          <button className={"btn grow" + (role === "doctor" ? "" : " ghost")} onClick={() => setRole("doctor")}>دكتور (معايا كود دعوة)</button>
+        </div>
+        <label>الاسم</label><input className="inp" value={f.name || ""} onChange={set("name")} />
+        {role === "manager" && <><label>اسم الصيدلية</label><input className="inp" value={f.pharmacyName || ""} onChange={set("pharmacyName")} /></>}
+        {role === "doctor" && <><label>كود دعوة المدير</label><input className="inp" value={f.inviteCode || ""} onChange={set("inviteCode")} /></>}
+      </>}
+      <label>رقم الموبايل</label>
+      <input className="inp" inputMode="tel" placeholder="01xxxxxxxxx أو 05xxxxxxxx" value={f.mobile || ""} onChange={set("mobile")} />
+      <label>كلمة المرور</label>
+      <input className="inp" type="password" value={f.password || ""} onChange={set("password")} />
+      {err && <p style={{ color: "#a33b2e" }}>{err}</p>}
+      <button className="btn" style={{ width: "100%", marginTop: 16 }} onClick={submit}>{mode === "login" ? "دخول (بصمة حضور)" : "إنشاء الحساب"}</button>
+      <p className="muted" style={{ textAlign: "center" }}>أول دخول في اليوم = بصمة حضور · تسجيل الخروج = بصمة انصراف</p>
+    </div>
+    {toast && <div className="toast">{toast}</div>}
+  </div>);
+}
+
+function Products({ st, act, say, cur, manager }: Any) {
+  const [q, setQ] = useState(""); const [filter, setFilter] = useState("all");
+  const [form, setForm] = useState<Any | null>(null);
+  const now = Date.now();
+  const status = (p: Any) => {
+    const days = p.expiry ? Math.ceil((new Date(p.expiry).getTime() - now) / 864e5) : null;
+    if (days !== null && days < 0) return ["منتهي", "bad"];
+    if (Number(p.qty) <= 0) return ["نافد", "bad"];
+    if (days !== null && days <= 30) return ["قرب ينتهي", "warn"];
+    if (Number(p.qty) <= Number(p.min_stock)) return ["قرب يخلص", "warn"];
+    return ["متوفر", "ok"];
+  };
+  const list = st.products.filter((p: Any) => {
+    const days = p.expiry ? Math.ceil((new Date(p.expiry).getTime() - now) / 864e5) : 9999;
+    if (filter === "low" && Number(p.qty) > Number(p.min_stock)) return false;
+    if (filter === "exp" && !(days >= 0 && days <= 30)) return false;
+    if (filter === "expired" && days >= 0) return false;
+    return (p.name + p.barcode + p.category).toLowerCase().includes(q.toLowerCase());
+  });
+  const scan = async () => {
+    const BD = (window as any).BarcodeDetector;
+    if (!BD) { say("المتصفح ده مش بيدعم مسح الكاميرا — اكتب الباركود يدوي في البحث"); return; }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      const video = document.createElement("video"); video.srcObject = stream; await video.play();
+      say("وجّه الكاميرا للباركود…");
+      const det = new BD(); const t0 = Date.now();
+      const loop = async () => {
+        const codes = await det.detect(video).catch(() => []);
+        if (codes[0]) { stream.getTracks().forEach((t) => t.stop()); setQ(codes[0].rawValue); say("اتمسح الباركود: " + codes[0].rawValue); return; }
+        if (Date.now() - t0 < 20000) requestAnimationFrame(loop); else { stream.getTracks().forEach((t) => t.stop()); say("ما لقيناش باركود — جرّب تاني أو اكتبه يدوي"); }
+      }; loop();
+    } catch { say("محتاجين إذن الكاميرا للمسح"); }
+  };
+  const importCSV = (file: File) => file.text().then(async (txt) => {
+    const [head, ...lines] = txt.trim().split(/\r?\n/);
+    const cols = head.split(",").map((c) => c.replace(/"/g, "").trim());
+    const rows = lines.map((l) => { const v = l.split(",").map((c) => c.replace(/"/g, "").trim()); const o: Any = {}; cols.forEach((c, i) => o[c] = v[i]); return { name: o["الاسم"] || o.name, barcode: o["الباركود"] || o.barcode, category: o["الفئة"] || "", qty: o["الكمية"] || 0, min_stock: o["الحد الأدنى"] || 0, expiry: o["الصلاحية"] || null, supplier: o["المورد"] || "", wholesale: o["سعر شراء الجملة"] || "", retail: o["سعر بيع الجمهور"] || "" }; });
+    if (await act("importProducts", { rows })) say("اتستوردت الأصناف ✅");
+  });
+  return (<>
+    <div className="grid">
+      <div className="card"><div className="kpi">{st.products.length}</div><div className="muted">إجمالي الأصناف</div></div>
+      <div className="card"><div className="kpi">{st.products.filter((p: Any) => Number(p.qty) <= Number(p.min_stock)).length}</div><div className="muted">نواقص تحتاج طلب</div></div>
+      <div className="card"><div className="kpi">{st.products.filter((p: Any) => p.expiry && (new Date(p.expiry).getTime() - now) / 864e5 <= 30 && (new Date(p.expiry).getTime() - now) >= 0).length}</div><div className="muted">قرب الانتهاء (30 يوم)</div></div>
+      {manager && <div className="card"><div className="kpi">{fmt(st.products.reduce((s: number, p: Any) => s + Number(p.qty) * Number(p.wholesale || 0), 0))} {cur}</div><div className="muted">قيمة المخزون بسعر الجملة</div></div>}
+    </div>
+    <div className="card">
+      <div className="row">
+        <input className="inp grow" placeholder="ابحث بالاسم أو الباركود…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className="btn" onClick={scan}>📷 مسح باركود</button>
+        <button className="btn ghost" onClick={() => setForm({})}>➕ صنف جديد</button>
+      </div>
+      <div className="row" style={{ marginTop: 10 }}>
+        {[["all", "الكل"], ["low", "النواقص"], ["exp", "قرب الانتهاء"], ["expired", "المنتهي"]].map(([k, l]) =>
+          <button key={k} className={"tab" + (filter === k ? " on" : "")} onClick={() => setFilter(k)}>{l}</button>)}
+        <span className="grow" />
+        {manager && <label className="btn ghost" style={{ margin: 0 }}>استيراد CSV<input type="file" accept=".csv" hidden onChange={(e) => e.target.files?.[0] && importCSV(e.target.files[0])} /></label>}
+        <button className="btn ghost" onClick={() => downloadCSV("الأصناف.csv", [["الاسم", "الباركود", "الفئة", "الكمية", "الحد الأدنى", "الصلاحية", "المورد", "سعر شراء الجملة", "سعر بيع الجمهور"], ...st.products.map((p: Any) => [p.name, p.barcode, p.category, p.qty, p.min_stock, p.expiry || "", p.supplier, p.wholesale ?? "", p.retail ?? ""])])}>تصدير CSV</button>
+        {!st.products.length && <button className="btn ghost" onClick={async () => { await act("loadSamples"); say("اتحمّلت أصناف تجريبية"); }}>تحميل أصناف تجريبية</button>}
+      </div>
+    </div>
+    {list.map((p: Any) => { const [label, cls] = status(p); const profit = p.wholesale != null && p.retail != null ? Number(p.retail) - Number(p.wholesale) : null; return (
+      <div className="card" key={p.id}>
+        <div className="row"><b className="grow">{p.name}</b><span className={"badge " + cls}>{label}</span></div>
+        <div className="muted">{p.category} · {p.supplier} · الصلاحية: {p.expiry || "—"}</div>
+        {p.barcode && <><div className="barcode" style={{ margin: "8px 0 2px" }} /><div className="muted" dir="ltr" style={{ textAlign: "right" }}>{p.barcode}</div></>}
+        <div className="row" style={{ marginTop: 8 }}>
+          <span>الكمية: <b>{fmt(p.qty)}</b> (حد أدنى {fmt(p.min_stock)})</span>
+          {manager && p.wholesale != null && <span className="muted">جملة {fmt(p.wholesale)} {cur}</span>}
+          {p.retail != null && <span className="muted">جمهور {fmt(p.retail)} {cur}</span>}
+          {manager && profit !== null && <span className="badge ok">الربح في العلبة {fmt(profit)} {cur} · هامش {p.retail ? fmt(profit / Number(p.retail) * 100) : 0}٪</span>}
+        </div>
+        <div className="row" style={{ marginTop: 10 }}>
+          <button className="btn ghost" onClick={async () => { const r = await act("adjustQty", { id: p.id, delta: -1, kind: "بيع" }); if (r) say(r.share ? `اتباعت علبة — نصيبك من الربح ${fmt(r.share)} ${cur} 🎉` : "اتباعت علبة ✅"); }}>− بيع</button>
+          <button className="btn ghost" onClick={() => act("adjustQty", { id: p.id, delta: 1, kind: "استلام" })}>+ استلام</button>
+          <button className="btn ghost" onClick={() => setForm(p)}>✏️ تعديل</button>
+          {manager && <button className="btn danger" onClick={() => confirm("حذف الصنف؟") && act("deleteProduct", { id: p.id })}>حذف</button>}
+        </div>
+      </div>); })}
+    {!list.length && <div className="card muted">مافيش أصناف مطابقة.</div>}
+    {form && <ProductForm form={form} setForm={setForm} act={act} say={say} manager={manager} cur={cur} country={st.pharmacy.country} />}
+  </>);
+}
+
+function ProductForm({ form, setForm, act, say, manager, cur, country }: Any) {
+  const [f, setF] = useState<Any>(form);
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const genBarcode = () => {
+    const prefix = country === "eg" ? "622" : "628";
+    let code = prefix + String(Math.floor(100000000 + Math.random() * 900000000));
+    let sum = 0; for (let i = 0; i < 12; i++) sum += Number(code[i]) * (i % 2 ? 3 : 1);
+    code += String((10 - sum % 10) % 10); setF({ ...f, barcode: code });
+  };
+  return (<div className="modal"><div className="sheet">
+    <h3>{f.id ? "تعديل صنف" : "صنف جديد"}</h3>
+    <label>اسم الصنف</label><input className="inp" value={f.name || ""} onChange={set("name")} />
+    <label>الباركود</label><div className="row"><input className="inp grow" value={f.barcode || ""} onChange={set("barcode")} /><button className="btn ghost" onClick={genBarcode}>توليد</button></div>
+    <div className="row"><div className="grow"><label>الفئة</label><input className="inp" value={f.category || ""} onChange={set("category")} /></div>
+      <div className="grow"><label>المورد</label><input className="inp" value={f.supplier || ""} onChange={set("supplier")} /></div></div>
+    <div className="row"><div className="grow"><label>الكمية</label><input className="inp" type="number" value={f.qty ?? ""} onChange={set("qty")} /></div>
+      <div className="grow"><label>الحد الأدنى</label><input className="inp" type="number" value={f.min_stock ?? ""} onChange={set("min_stock")} /></div>
+      <div className="grow"><label>تاريخ الصلاحية</label><input className="inp" type="date" value={f.expiry || ""} onChange={set("expiry")} /></div></div>
+    <div className="row">
+      {manager && <div className="grow"><label>سعر شراء الجملة (من المورد) — {cur}</label><input className="inp" type="number" value={f.wholesale ?? ""} onChange={set("wholesale")} /></div>}
+      <div className="grow"><label>سعر بيع الجمهور (للعميل) — {cur}</label><input className="inp" type="number" value={f.retail ?? ""} onChange={set("retail")} /></div>
+    </div>
+    <div className="row" style={{ marginTop: 16 }}>
+      <button className="btn grow" onClick={async () => { if (await act("saveProduct", f)) { setForm(null); say("اتحفظ الصنف ✅"); } }}>حفظ</button>
+      <button className="btn ghost" onClick={() => setForm(null)}>إلغاء</button>
+    </div>
+  </div></div>);
+}
+
+function Alerts({ st, alerts, act, say }: Any) {
+  const enable = async () => {
+    if (!("Notification" in window)) return say("المتصفح ده مش بيدعم إشعارات الجهاز");
+    const perm = await Notification.requestPermission();
+    if (perm === "granted") { new Notification("ساهر صيدليتي", { body: alerts.length ? `عندك ${alerts.length} تنبيه: ${alerts[0].text}` : "مافيش تنبيهات دلوقتي ✅" }); say("اتفعّلت إشعارات الموبايل 🔔"); }
+    else say("الإشعارات مرفوضة — فعّلها من إعدادات المتصفح");
+  };
+  return (<div className="card"><div className="row"><h3 className="grow">تنبيهات النواقص والصلاحية</h3>
+    <button className="btn ghost" onClick={enable}>🔔 تفعيل إشعارات الموبايل</button></div>
+    {alerts.map((a: Any) => <div key={a.key} className="row" style={{ padding: "10px 0", borderBottom: "1px solid #e2eee6" }}>
+      <span className={"badge " + (a.sev <= 1 ? "bad" : "warn")}>{a.sev <= 1 ? "عاجل" : "تنبيه"}</span>
+      <span className="grow" style={{ opacity: st.readAlerts.includes(a.key) ? .55 : 1 }}>{a.text}</span>
+      {!st.readAlerts.includes(a.key) && <button className="btn ghost" onClick={() => act("markAlertRead", { key: a.key })}>قرأته</button>}
+    </div>)}
+    {!alerts.length && <p className="muted">مافيش تنبيهات — المخزون تمام ✅</p>}
+  </div>);
+}
+
+function Reorder({ st, say }: Any) {
+  const items = st.products.filter((p: Any) => Number(p.qty) <= Number(p.min_stock))
+    .map((p: Any) => ({ ...p, suggested: Math.max(1, Number(p.min_stock) * 2 - Number(p.qty)) }));
+  const text = "قائمة إعادة طلب — " + st.pharmacy.name + "\n" + items.map((p: Any) => `• ${p.name} — اطلب ${fmt(p.suggested)} (المتوفر ${fmt(p.qty)}) ${p.barcode}`).join("\n") + "\n— ساهر صيدليتي";
+  return (<div className="card"><h3>قائمة إعادة الطلب</h3>
+    {items.map((p: Any) => <div key={p.id} className="row" style={{ padding: "8px 0" }}><span className="grow">{p.name}</span><span className="muted">متوفر {fmt(p.qty)}</span><span className="badge warn">اطلب {fmt(p.suggested)}</span></div>)}
+    {!items.length && <p className="muted">مافيش نواقص تحتاج طلب ✅</p>}
+    {!!items.length && <div className="row" style={{ marginTop: 12 }}>
+      <button className="btn" onClick={() => { navigator.clipboard.writeText(text); say("اتنسخت القائمة 📋"); }}>نسخ</button>
+      <a className="btn ghost" style={{ textDecoration: "none" }} target="_blank" href={"https://wa.me/?text=" + encodeURIComponent(text)}>إرسال واتساب</a>
+      <button className="btn ghost" onClick={() => downloadCSV("قائمة-إعادة-الطلب.csv", [["الصنف", "الباركود", "المتوفر", "الكمية المقترحة"], ...items.map((p: Any) => [p.name, p.barcode, p.qty, p.suggested])])}>CSV</button>
+    </div>}
+  </div>);
+}
+
+function Movements({ st }: Any) {
+  const nameOf = (id: string) => st.team.find((u: Any) => u.id === id)?.name || "";
+  return (<div className="card"><h3>سجل حركة المخزون</h3><table><thead><tr><th>الوقت</th><th>الصنف</th><th>النوع</th><th>التغيير</th><th>بواسطة</th></tr></thead>
+    <tbody>{st.movements.map((m: Any) => <tr key={m.id}><td>{new Date(m.created_at).toLocaleString("ar-EG")}</td><td>{m.product_name}</td><td>{m.kind}</td><td dir="ltr">{Number(m.qty_change) > 0 ? "+" : ""}{fmt(m.qty_change)}</td><td>{nameOf(m.user_id)}</td></tr>)}</tbody></table>
+    {!st.movements.length && <p className="muted">لسه مافيش حركات.</p>}</div>);
+}
+
+function Attendance({ st, manager }: Any) {
+  const nameOf = (id: string) => st.team.find((u: Any) => u.id === id)?.name || (id === st.me.id ? st.me.name : "");
+  const today = st.attendance.find((a: Any) => a.user_id === st.me.id && a.day === todayLocal());
+  return (<>
+    <div className="card"><h3>حضوري النهاردة</h3>
+      {today ? <div className="row"><span>{st.me.name}</span><span className="muted">حضور {new Date(today.check_in).toLocaleTimeString("ar-EG")}</span>
+        <Counter from={today.check_in} to={today.check_out} />
+        <span className="muted">{today.check_out ? "انصراف " + new Date(today.check_out).toLocaleTimeString("ar-EG") : "لسه حاضر"}</span></div>
+        : <p className="muted">لسه ما اتسجلش حضور النهاردة.</p>}
+    </div>
+    <div className="card"><div className="row"><h3 className="grow">{manager ? "حضور الفريق — السجل الكامل" : "سجل حضوري"}</h3>
+      <button className="btn ghost" onClick={() => downloadCSV("الحضور.csv", [["الاسم", "اليوم", "حضور", "انصراف"], ...st.attendance.map((a: Any) => [nameOf(a.user_id), a.day, new Date(a.check_in).toLocaleString("ar-EG"), a.check_out ? new Date(a.check_out).toLocaleString("ar-EG") : ""])])}>تصدير CSV</button></div>
+      {st.attendance.map((a: Any) => <div key={a.id} className="row" style={{ padding: "8px 0", borderBottom: "1px solid #e2eee6" }}>
+        <b>{nameOf(a.user_id)}</b><span className="muted">{a.day}</span>
+        <span className="muted">حضور {new Date(a.check_in).toLocaleTimeString("ar-EG")}</span>
+        <Counter from={a.check_in} to={a.check_out} />
+        <span className="muted">{a.check_out ? "انصراف " + new Date(a.check_out).toLocaleTimeString("ar-EG") : "لسه حاضر"}</span>
+      </div>)}
+    </div></>);
+}
+
+function monthFilter(rows: Any[], month: string, field = "created_at") {
+  return rows.filter((r) => String(r[field]).slice(0, 7) === month);
+}
+function Profits({ st, cur, manager }: Any) {
+  const [month, setMonth] = useState(todayLocal().slice(0, 7));
+  const sales = monthFilter(st.sales, month);
+  const today = st.sales.filter((s: Any) => String(s.created_at).slice(0, 10) === todayLocal());
+  const byUser = st.team.map((u: Any) => {
+    const mine = sales.filter((s: Any) => s.user_id === u.id);
+    const mineToday = today.filter((s: Any) => s.user_id === u.id);
+    return { u, salesValue: mine.reduce((s: number, x: Any) => s + Number(x.retail || 0) * Number(x.qty), 0),
+      profit: mine.reduce((s: number, x: Any) => s + Number(x.profit || 0), 0),
+      share: mine.reduce((s: number, x: Any) => s + Number(x.share || 0), 0),
+      shareToday: mineToday.reduce((s: number, x: Any) => s + Number(x.share || 0), 0) };
+  });
+  return (<div className="card"><div className="row"><h3 className="grow">نسب ربح المبيعات</h3>
+    <input className="inp" style={{ width: 170 }} type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
+    <button className="btn ghost" onClick={() => downloadCSV("نسب-الربح.csv", [["الاسم", "النسبة٪", "مبيعات الشهر", "ربح الشهر", "نصيب الشهر", "نصيب النهاردة"], ...byUser.map((r: Any) => [r.u.name, r.u.profit_percent, r.salesValue, r.profit, r.share, r.shareToday])])}>CSV</button></div>
+    {byUser.map((r: Any) => <div key={r.u.id} className="row" style={{ padding: "10px 0", borderBottom: "1px solid #e2eee6" }}>
+      <b className="grow">{r.u.name}</b><span className="badge">نسبته {fmt(r.u.profit_percent)}٪</span>
+      <span className="muted">مبيعات الشهر {fmt(r.salesValue)} {cur}</span>
+      {manager && <span className="muted">الربح {fmt(r.profit)} {cur}</span>}
+      <span>نصيبه: <b>{fmt(r.share)} {cur}</b> (النهاردة {fmt(r.shareToday)})</span></div>)}
+    <h4>تفاصيل البيعات</h4>
+    {sales.slice(0, 50).map((s: Any) => <div key={s.id} className="row muted" style={{ padding: "5px 0" }}>
+      <span>{new Date(s.created_at).toLocaleString("ar-EG")}</span><span className="grow">{s.product_name} × {fmt(s.qty)}</span>
+      <span>نسبة {fmt(s.percent)}٪</span><span>النصيب {fmt(s.share)} {cur}</span></div>)}
+    {!sales.length && <p className="muted">مافيش بيعات في الشهر ده.</p>}
+  </div>);
+}
+
+function payrollRows(st: Any, month: string) {
+  return st.team.map((u: Any) => {
+    const att = st.attendance.filter((a: Any) => a.user_id === u.id && String(a.day).slice(0, 7) === month);
+    const hours = att.reduce((s: number, a: Any) => s + ((a.check_out ? new Date(a.check_out).getTime() : Date.now()) - new Date(a.check_in).getTime()) / 36e5, 0);
+    const overtime = att.reduce((s: number, a: Any) => { const h = ((a.check_out ? new Date(a.check_out).getTime() : Date.now()) - new Date(a.check_in).getTime()) / 36e5; return s + Math.max(0, h - Number(u.shift_hours || 0)); }, 0);
+    const hourly = u.salary && u.shift_hours && u.work_days ? Number(u.salary) / (Number(u.shift_hours) * Number(u.work_days)) : 0;
+    const earned = hours * hourly;
+    const share = monthFilter(st.sales, month).filter((s: Any) => s.user_id === u.id).reduce((s: number, x: Any) => s + Number(x.share || 0), 0);
+    const manual = st.dailySales.filter((d: Any) => d.user_id === u.id && String(d.day).slice(0, 7) === month);
+    const manualTotal = manual.reduce((s: number, d: Any) => s + Number(d.amount || 0), 0);
+    return { u, days: att.length, hours, overtime, hourly, earned, share, manual, manualTotal, total: earned + share };
+  });
+}
+function Payroll({ st, cur, manager }: Any) {
+  const [month, setMonth] = useState(todayLocal().slice(0, 7));
+  const rows = payrollRows(st, month);
+  return (<div className="card"><div className="row"><h3 className="grow">كشف الرواتب</h3>
+    <input className="inp" style={{ width: 170 }} type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
+    <button className="btn ghost" onClick={() => downloadCSV("الرواتب.csv", [["الاسم", "الراتب", "الشيفت", "سعر الساعة", "أيام الحضور", "ساعات", "إضافي", "مستحق الراتب", "نصيب الربح", "مبيعات يدوية", "الإجمالي"], ...rows.map((r: Any) => [r.u.name, r.u.salary, r.u.shift_hours, r.hourly.toFixed(2), r.days, r.hours.toFixed(2), r.overtime.toFixed(2), r.earned.toFixed(2), r.share, r.manualTotal, r.total.toFixed(2)])])}>تصدير CSV</button></div>
+    {rows.map((r: Any) => <div key={r.u.id} style={{ padding: "12px 0", borderBottom: "1px solid #e2eee6" }}>
+      <div className="row"><b className="grow">{r.u.name}</b><span className="badge ok">الإجمالي المستحق {fmt(r.total)} {cur}</span></div>
+      <div className="muted">الراتب {fmt(r.u.salary)} {cur} · شيفت {fmt(r.u.shift_hours)} ساعة · {fmt(r.u.work_days)} يوم عمل · سعر الساعة {fmt(r.hourly)} {cur}</div>
+      <div className="muted">حضر {r.days} يوم · {fmt(r.hours)} ساعة (إضافي {fmt(r.overtime)}) · مستحق راتب {fmt(r.earned)} {cur} · نصيب ربح {fmt(r.share)} {cur}</div>
+      <div className="muted">مبيعات يدوية الشهر: {fmt(r.manualTotal)} {cur}{r.manual.length ? ` · متوسط اليوم ${fmt(r.manualTotal / r.manual.length)} ${cur}` : ""}</div>
+      {r.manual.map((d: Any) => <div key={d.id} className="muted">• {d.day}: {fmt(d.amount)} {cur} {d.note}</div>)}
+    </div>)}
+  </div>);
+}
+
+function Team({ st, act, say, cur }: Any) {
+  const [edits, setEdits] = useState<Any>({});
+  const [daily, setDaily] = useState<Any>({});
+  const val = (u: Any, k: string) => edits[u.id + k] ?? u[k] ?? "";
+  const setE = (u: Any, k: string, v: string) => setEdits({ ...edits, [u.id + k]: v });
+  const todayAtt = (id: string) => st.attendance.find((a: Any) => a.user_id === id && a.day === todayLocal());
+  return (<>
+    <div className="card" style={{ background: "#0e7a5f", color: "#fff" }}>
+      <div>🔑 كود دعوة {st.pharmacy.name}</div>
+      <div style={{ fontSize: 34, fontWeight: 800, letterSpacing: 4 }} dir="ltr">{st.pharmacy.invite_code}</div>
+      <div className="row">
+        <button className="btn ghost" onClick={() => { navigator.clipboard.writeText(st.pharmacy.invite_code); say("اتنسخ كود الدعوة 📋"); }}>نسخ الكود</button>
+        <button className="btn ghost" onClick={() => confirm("توليد كود جديد؟ الكود القديم هيبطل يشتغل") && act("regenerateInvite")}>توليد كود جديد</button>
+      </div>
+      <p style={{ opacity: .85 }}>ادي الكود للدكتور يعمل حساب «دكتور» برقم موبايله ويدخل على نفس بيانات الصيدلية.</p>
+    </div>
+    <h3>أعضاء الفريق ({st.team.length})</h3>
+    {st.team.map((u: Any) => { const att = todayAtt(u.id); const d = daily[u.id] || {}; return (
+      <div className="card" key={u.id}>
+        <div className="row"><b>{u.name}</b><span className="badge">{u.role === "manager" ? "مدير" : "دكتور"}</span>
+          <span className="muted">{u.mobile}</span>
+          {att ? <><span className="muted">حضر {new Date(att.check_in).toLocaleTimeString("ar-EG")}</span><Counter from={att.check_in} to={att.check_out} /></> : <span className="muted">لسه ما حضرش النهاردة</span>}
+          <span className="grow" />
+          {u.id !== st.me.id && <button className={"btn " + (u.disabled ? "ghost" : "danger")} onClick={() => act("setDisabled", { userId: u.id, disabled: !u.disabled })}>{u.disabled ? "تفعيل الحساب" : "إيقاف الحساب"}</button>}
+        </div>
+        <div className="row" style={{ alignItems: "end" }}>
+          <div><label>نسبة ربح المبيعات ٪</label><input className="inp" style={{ width: 110 }} type="number" value={val(u, "profit_percent")} onChange={(e) => setE(u, "profit_percent", e.target.value)} /></div>
+          <button className="btn ghost" onClick={async () => { const r = await act("setProfitPercent", { userId: u.id, percent: val(u, "profit_percent") }); if (r) say(`اتحفظت نسبة ${u.name}: ${fmt(r.percent)}٪`); }}>حفظ النسبة</button>
+        </div>
+        <div className="row" style={{ alignItems: "end" }}>
+          <div><label>الراتب الشهري ({cur})</label><input className="inp" style={{ width: 130 }} type="number" placeholder="مثال: 5000" value={val(u, "salary")} onChange={(e) => setE(u, "salary", e.target.value)} /></div>
+          <div><label>ساعات الشيفت</label><input className="inp" style={{ width: 100 }} type="number" placeholder="مثال: 12" value={val(u, "shift_hours")} onChange={(e) => setE(u, "shift_hours", e.target.value)} />
+            <div className="row" style={{ marginTop: 4 }}>{[8, 10, 12].map((h) => <button key={h} className="tab" onClick={() => setE(u, "shift_hours", String(h))}>{h}</button>)}</div></div>
+          <div><label>أيام العمل/شهر</label><input className="inp" style={{ width: 100 }} type="number" placeholder="مثال: 26" value={val(u, "work_days")} onChange={(e) => setE(u, "work_days", e.target.value)} /></div>
+          <button className="btn ghost" onClick={async () => { if (await act("setSalary", { userId: u.id, salary: val(u, "salary"), shift_hours: val(u, "shift_hours"), work_days: val(u, "work_days") })) say(`اتحفظ راتب ${u.name} ✅`); }}>حفظ الراتب</button>
+        </div>
+        <div className="row" style={{ alignItems: "end" }}>
+          <div><label>مبيعات اليومية ({cur})</label><input className="inp" style={{ width: 140 }} type="number" value={d.amount || ""} onChange={(e) => setDaily({ ...daily, [u.id]: { ...d, amount: e.target.value } })} /></div>
+          <div><label>اليوم</label><input className="inp" type="date" value={d.day || todayLocal()} onChange={(e) => setDaily({ ...daily, [u.id]: { ...d, day: e.target.value } })} /></div>
+          <button className="btn ghost" onClick={async () => { if (await act("setDailySales", { userId: u.id, amount: d.amount, day: d.day || todayLocal() })) say(`اتحفظت مبيعات ${u.name} واتجمعت للشهر ✅`); }}>حفظ المبيعات</button>
+        </div>
+      </div>); })}
+  </>);
+}
+
+function Settings({ st, act, say, manager }: Any) {
+  const [pw, setPw] = useState<Any>({});
+  return (<div className="card"><h3>الإعدادات</h3>
+    <p className="muted">{st.pharmacy.name} · {st.pharmacy.country === "eg" ? "مصر — جنيه — توقيت القاهرة" : "السعودية — ريال — توقيت الرياض"}</p>
+    <h4>تغيير كلمة المرور</h4>
+    <label>الحالية</label><input className="inp" type="password" value={pw.current || ""} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
+    <label>الجديدة (8 حروف على الأقل)</label><input className="inp" type="password" value={pw.next || ""} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
+    <button className="btn" style={{ marginTop: 12 }} onClick={async () => { if (await act("changePassword", pw)) say("اتغيرت كلمة المرور ✅"); }}>حفظ</button>
+    <h4>الدخول السريع بالبصمة</h4>
+    <p className="muted">البصمة (WebAuthn) مرحلة تانية بعد النشر على دومين حقيقي، عشان تشتغل بأمان على موبايل كل مستخدم. لحد وقتها الدخول برقم الموبايل وكلمة المرور.</p>
+  </div>);
+}

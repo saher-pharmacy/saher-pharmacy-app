@@ -320,7 +320,7 @@ function Products({ st, act, say, cur, manager }: Any) {
       <div className="card" key={p.id}>
         <div className="row"><b className="grow">{p.name}</b><span className={"badge " + cls}>{label}</span></div>
         <div className="muted">{p.category} · {p.supplier} · الصلاحية: {p.expiry || "—"}</div>
-        {p.barcode && <><div className="barcode" style={{ margin: "8px 0 2px" }} /><div className="muted" dir="ltr" style={{ textAlign: "right" }}>{p.barcode}</div></>}
+        {p.barcode && <div className="barcode-card"><div className="barcode" /><div className="barcode-num" dir="ltr">{p.barcode}</div></div>}
         <div className="row" style={{ marginTop: 8 }}>
           <span>الكمية: <b>{fmt(p.qty)}</b> (حد أدنى {fmt(p.min_stock)})</span>
           {manager && p.wholesale != null && <span className="muted">جملة {fmt(p.wholesale)} {cur}</span>}

@@ -66,7 +66,7 @@ export const trialInfo = (_pharmacy: any) => ({ daysLeft: 0, active: true, subsc
 
 const pubUser = (u: any) => ({
   id: u.id, name: u.name, mobile: u.mobile, role: u.role, disabled: !!u.disabled,
-  profit_percent: Number(u.profit_percent || 0), salary: Number(u.salary || 0),
+  profit_percent: Number(u.profit_percent || 0), salary: Number(u.salary || 0), job_title: u.job_title || "",
   shift_hours: Number(u.shift_hours || 0), work_days: Number(u.work_days || 0),
 });
 
@@ -255,6 +255,13 @@ export async function handleAction(user: any, pharmacy: any, type: string, p: an
       await update("users", p.userId, { disabled: !!p.disabled });
       if (p.disabled) await removeWhere("sessions", { user_id: p.userId });
       return { ok: true };
+    }
+    case "setJobTitle": {
+      needManager(); await memberInPharmacy(p.userId);
+      const titles = ["مدير", "دكتور", "محاسب", "مساعد صيدلي", "كاشير", "مندوب"];
+      if (!titles.includes(String(p.title))) err("وظيفة مش معروفة");
+      await update("users", p.userId, { job_title: String(p.title) });
+      return { ok: true, title: String(p.title) };
     }
     case "deleteMember": {
       needManager(); await memberInPharmacy(p.userId);

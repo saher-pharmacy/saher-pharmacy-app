@@ -568,11 +568,17 @@ function Team({ st, act, say, cur }: Any) {
     <h3>أعضاء الفريق ({st.team.length})</h3>
     {st.team.map((u: Any) => { const att = todayAtt(u.id); const d = daily[u.id] || {}; return (
       <div className="card" key={u.id}>
-        <div className="row"><b>{u.name}</b><span className="badge">{u.role === "manager" ? "مدير" : "دكتور"}</span>
+        <div className="row"><b>{u.name}</b><span className="badge">{u.job_title || (u.role === "manager" ? "مدير" : "دكتور")}</span>
           <span className="muted">{u.mobile}</span>
           {att ? <><span className="muted">حضر {new Date(att.check_in).toLocaleTimeString("ar-EG")}</span><Counter from={att.check_in} to={att.check_out} /></> : <span className="muted">لسه ما حضرش النهاردة</span>}
           <span className="grow" />
           {u.id !== st.me.id && <button className="btn danger" onClick={() => confirm(`حذف حساب ${u.name} نهائيًا؟`) && act("deleteMember", { userId: u.id })}>حذف الحساب</button>}
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginTop: 10 }}>
+          {["مدير", "دكتور", "محاسب", "مساعد صيدلي", "كاشير", "مندوب"].map((title) =>
+            <button key={title} className={"tab" + ((u.job_title || (u.role === "manager" ? "مدير" : "دكتور")) === title ? " on" : "")}
+              style={{ borderRadius: 14, padding: "10px 4px" }}
+              onClick={async () => { if (await act("setJobTitle", { userId: u.id, title })) say(`بقت وظيفة ${u.name}: ${title} ✅`); }}>{title}</button>)}
         </div>
         <div className="muted" style={{ marginTop: 6 }}>المحفوظ: راتب {u.salary || 0} {cur} · نسبة ربح {u.profit_percent || 0}٪ · شيفت {u.shift_hours || 0} ساعة · {u.work_days || 0} يوم/شهر</div>
         <div className="row" style={{ alignItems: "end" }}>

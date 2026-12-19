@@ -10,7 +10,7 @@ const sb = usingSupabase ? createClient(url!, key!, { auth: { persistSession: fa
 type Row = Record<string, any>;
 const mem: Record<string, Row[]> = ((globalThis as any).__saherMem ??= {
   pharmacies: [], users: [], sessions: [], products: [], movements: [],
-  sales: [], attendance: [], daily_sales: [], notification_reads: [],
+  sales: [], attendance: [], daily_sales: [], notification_reads: [], email_codes: [],
 });
 
 export const uid = () => crypto.randomUUID();

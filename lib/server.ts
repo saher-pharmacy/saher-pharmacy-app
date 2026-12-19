@@ -41,6 +41,7 @@ export async function userFromToken(token: string | null) {
   const users = await select("users", { id: s.user_id });
   const user = users[0];
   if (!user || user.disabled) return null;
+  if (user.email && !user.email_verified) return null;
   const ph = (await select("pharmacies", { id: user.pharmacy_id }))[0];
   return { user, pharmacy: ph };
 }

@@ -35,6 +35,9 @@ Vercel Hobby (الاستضافة) + Supabase Free (قاعدة البيانات).
 3. قبل ما تدوس Deploy، افتح **Environment Variables** وضيف:
    - `NEXT_PUBLIC_SUPABASE_URL` = رابط مشروع Supabase
    - `SUPABASE_SERVICE_ROLE_KEY` = مفتاح service_role السري
+   - `GMAIL_USER` = بريد Gmail اللي هيبعت رموز تأكيد الإيميل
+   - `GMAIL_APP_PASSWORD` = كلمة مرور تطبيق (App password) من حساب Google بعد تفعيل التحقق بخطوتين — سرية، مش كلمة مرور الحساب نفسها
+   - (بديل اختياري لو مفيش Gmail: `BREVO_API_KEY` و`BREVO_SENDER_EMAIL` من حساب Brevo)
 4. دوس **Deploy** واستنى دقيقة أو اتنين.
 5. هيطلع لك لينك شكله `https://saher-pharmacy-app.vercel.app` — ده اللينك اللي تبعته لأصحابك والصيدليات.
 

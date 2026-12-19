@@ -111,19 +111,53 @@ function Auth({ onDone, toast }: Any) {
   const [country, setCountry] = useState("eg");
   const [f, setF] = useState<Any>({});
   const [err, setErr] = useState("");
+  const [verify, setVerify] = useState<Any | null>(null);
+  const [code, setCode] = useState("");
+  const [cool, setCool] = useState(0);
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  useEffect(() => { if (!cool) return; const i = setInterval(() => setCool((c) => Math.max(0, c - 1)), 1000); return () => clearInterval(i); }, [cool > 0]);
+  const call = async (body: Any) => {
+    const r = await fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return { ok: r.ok, j: await r.json() };
+  };
   const submit = async () => {
     setErr("");
-    const r = await fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode, role, country, ...f }) });
-    const j = await r.json();
-    if (!r.ok) return setErr(j.error);
+    const { ok, j } = await call({ mode, role, country, ...f });
+    if (!ok) return setErr(j.error);
+    if (j.needsVerification) { setVerify(j); setCode(""); setCool(60); return; }
     onDone(j.token, j.isNewCheckIn ? "أهلًا بيك — اتسجلت بصمة حضورك النهاردة ✅" : "أهلًا بعودتك 👋");
+  };
+  const confirm = async () => {
+    setErr("");
+    const { ok, j } = await call({ mode: "verify", mobile: f.mobile, password: f.password, code });
+    if (!ok) return setErr(j.error);
+    onDone(j.token, "اتأكد إيميلك ✅ أهلًا بيك — اتسجلت بصمة حضورك النهاردة");
+  };
+  const resend = async () => {
+    if (cool) return;
+    setErr("");
+    const { ok, j } = await call({ mode: "resend", mobile: f.mobile, password: f.password });
+    if (!ok) return setErr(j.error);
+    setVerify(j); setCool(60);
   };
   return (<div className="wrap" style={{ maxWidth: 460 }}>
     <div style={{ textAlign: "center", margin: "26px 0" }}><div style={{ display: "grid", placeItems: "center" }}><Logo /></div>
       <h1 style={{ margin: "10px 0 2px" }}>ساهر صيدليتي</h1><div className="muted">ساهر على نواقصك وصلاحيتك</div>
 </div>
     <div className="card">
+      {verify ? <>
+        <h2 style={{ marginTop: 0 }}>📧 تأكيد الإيميل</h2>
+        <p>بعتنا رمز تأكيد من 6 أرقام على إيميلك <b dir="ltr">{verify.email}</b>. اكتبه هنا عشان تفعّل حسابك، الرمز صالح 10 دقائق.</p>
+        <label>رمز التأكيد</label>
+        <input className="inp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="------"
+          style={{ textAlign: "center", fontSize: 26, letterSpacing: 8 }} dir="ltr"
+          value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} />
+        {err && <p style={{ color: "#a33b2e" }}>{err}</p>}
+        <button className="btn" style={{ width: "100%", marginTop: 16 }} onClick={confirm}>تأكيد ودخول</button>
+        <button className="btn ghost" style={{ width: "100%", marginTop: 10 }} disabled={cool > 0} onClick={resend}>
+          {cool ? `إعادة إرسال الرمز بعد ${cool} ثانية` : "إعادة إرسال الرمز"}</button>
+        <button className="btn ghost" style={{ width: "100%", marginTop: 10 }} onClick={() => { setVerify(null); setErr(""); }}>رجوع لتسجيل الدخول</button>
+      </> : <>
       <div className="row">
         <button className={"btn grow" + (mode === "login" ? "" : " ghost")} onClick={() => setMode("login")}>تسجيل دخول</button>
         <button className={"btn grow" + (mode === "register" ? "" : " ghost")} onClick={() => setMode("register")}>حساب جديد</button>
@@ -142,6 +176,8 @@ function Auth({ onDone, toast }: Any) {
         <label>الاسم</label><input className="inp" value={f.name || ""} onChange={set("name")} />
         {role === "manager" && <><label>اسم الصيدلية</label><input className="inp" value={f.pharmacyName || ""} onChange={set("pharmacyName")} /></>}
         {role === "doctor" && <><label>كود دعوة المدير</label><input className="inp" value={f.inviteCode || ""} onChange={set("inviteCode")} /></>}
+        <label>البريد الإلكتروني (هنبعت عليه رمز التأكيد)</label>
+        <input className="inp" type="email" inputMode="email" dir="ltr" placeholder="name@example.com" value={f.email || ""} onChange={set("email")} />
       </>}
       <label>رقم الموبايل</label>
       <input className="inp" inputMode="tel" placeholder="01xxxxxxxxx أو 05xxxxxxxx" value={f.mobile || ""} onChange={set("mobile")} />
@@ -150,6 +186,7 @@ function Auth({ onDone, toast }: Any) {
       {err && <p style={{ color: "#a33b2e" }}>{err}</p>}
       <button className="btn" style={{ width: "100%", marginTop: 16 }} onClick={submit}>{mode === "login" ? "دخول (بصمة حضور)" : "إنشاء الحساب"}</button>
       <p className="muted" style={{ textAlign: "center" }}>أول دخول في اليوم = بصمة حضور · تسجيل الخروج = بصمة انصراف</p>
+      </>}
     </div>
     {toast && <div className="toast">{toast}</div>}
   </div>);

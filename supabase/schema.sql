@@ -17,6 +17,8 @@ create table if not exists users (
   pharmacy_id uuid not null references pharmacies(id) on delete cascade,
   name text not null,
   mobile text not null unique,
+  email text,
+  email_verified boolean not null default false,
   password_hash text not null,
   role text not null check (role in ('manager','doctor')),
   disabled boolean not null default false,
@@ -99,6 +101,15 @@ create table if not exists notification_reads (
   primary key (user_id, alert_key)
 );
 
+create table if not exists email_codes (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references users(id) on delete cascade,
+  code_hash text not null,
+  expires_at timestamptz not null,
+  attempts int not null default 0,
+  created_at timestamptz not null default now()
+);
+
 -- الأمان: تفعيل RLS ومنع الوصول المباشر من المتصفح تمامًا.
 -- التطبيق يصل للقاعدة من الخادم فقط بمفتاح service_role،
 -- وكل الصلاحيات (مدير/دكتور) تُفحص في كود الخادم.
@@ -111,4 +122,7 @@ alter table sales enable row level security;
 alter table attendance enable row level security;
 alter table daily_sales enable row level security;
 alter table notification_reads enable row level security;
+alter table email_codes enable row level security;
 -- لا توجد policies عامة عمدًا: anon/authenticated لا يصلان لأي جدول.
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;

@@ -64,7 +64,7 @@ export default function Page() {
     if (r.ok) setSt(await r.json()); else { localStorage.removeItem("saher_token"); setToken(null); }
   }, [token]);
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { if (!token) return; const iv = setInterval(() => load(), 20000); const onVis = () => { if (!document.hidden) load(); }; document.addEventListener("visibilitychange", onVis); return () => { clearInterval(iv); document.removeEventListener("visibilitychange", onVis); }; }, [token, load]);
+  useEffect(() => { if (!token) return; const iv = setInterval(() => load(), 5000); const onVis = () => { if (!document.hidden) load(); }; document.addEventListener("visibilitychange", onVis); return () => { clearInterval(iv); document.removeEventListener("visibilitychange", onVis); }; }, [token, load]);
 
   const act = async (type: string, payload: Any = {}) => {
     const r = await fetch("/api/action", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ type, payload }) });

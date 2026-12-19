@@ -549,7 +549,8 @@ function Debts({ st, act, say, cur, manager }: Any) {
 
   return (<>
     <div className="card">
-      <div className="row"><h3 className="grow" style={{ margin: 0 }}>🧾 الديون — بيع بالآجل</h3>
+      <input className="inp" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ابحث بالاسم أو رقم الموبايل…" />
+      <div className="row" style={{ marginTop: 10 }}><h3 className="grow" style={{ margin: 0 }}>🧾 الديون — بيع بالآجل</h3>
         <span className="badge warn">إجمالي المتبقي: {fmt(totalRemaining)} {cur}</span></div>
       <div className="row" style={{ marginTop: 10 }}>
         <div className="grow"><label>اسم العميل *</label><input className="inp" value={f.customer_name || ""} onChange={set("customer_name")} placeholder="اسم العميل" /></div>
@@ -560,7 +561,6 @@ function Debts({ st, act, say, cur, manager }: Any) {
         <div className="grow"><label>ملاحظة (اسم الصنف مثلًا)</label><input className="inp" value={f.note || ""} onChange={set("note")} /></div>
       </div>
       <button className="btn" style={{ width: "100%", marginTop: 12 }} onClick={add}>➕ تسجيل دين</button>
-      <input className="inp" style={{ marginTop: 12 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="ابحث بالاسم أو رقم الموبايل…" />
     </div>
 
     {shown.map((d: Any) => {

@@ -300,6 +300,7 @@ function Products({ st, act, say, cur, manager }: Any) {
       <div className="card"><div className="kpi">{st.products.filter((p: Any) => p.expiry && (new Date(p.expiry).getTime() - now) / 864e5 <= 30 && (new Date(p.expiry).getTime() - now) >= 0).length}</div><div className="muted">قرب الانتهاء (30 يوم)</div></div>
       {manager && <div className="card"><div className="kpi">{fmt(st.products.reduce((s: number, p: Any) => s + Number(p.qty) * Number(p.wholesale || 0), 0))} {cur}</div><div className="muted">قيمة المخزون بسعر الجملة</div></div>}
       {manager && <div className="card"><div className="kpi">{st.team.length}</div><div className="muted">عدد الفريق</div></div>}
+      {manager && <div className="card"><div className="kpi">{fmt((st.dailySales || []).filter((d: Any) => d.day === new Date().toLocaleDateString("en-CA", { timeZone: st.pharmacy.country === "EG" ? "Africa/Cairo" : "Asia/Riyadh" })).reduce((s: number, d: Any) => s + Number(d.amount || 0), 0))} {cur}</div><div className="muted">مبيعات اليوم</div></div>}
     </div>
     <div className="card">
       <div className="row">

@@ -298,6 +298,7 @@ function Products({ st, act, say, cur, manager }: Any) {
       <div className="card"><div className="kpi">{st.products.filter((p: Any) => Number(p.qty) <= Number(p.min_stock)).length}</div><div className="muted">نواقص تحتاج طلب</div></div>
       <div className="card"><div className="kpi">{st.products.filter((p: Any) => p.expiry && (new Date(p.expiry).getTime() - now) / 864e5 <= 30 && (new Date(p.expiry).getTime() - now) >= 0).length}</div><div className="muted">قرب الانتهاء (30 يوم)</div></div>
       {manager && <div className="card"><div className="kpi">{fmt(st.products.reduce((s: number, p: Any) => s + Number(p.qty) * Number(p.wholesale || 0), 0))} {cur}</div><div className="muted">قيمة المخزون بسعر الجملة</div></div>}
+      {manager && <div className="card"><div className="kpi">{st.team.length}</div><div className="muted">عدد الفريق</div></div>}
     </div>
     <div className="card">
       <div className="row">

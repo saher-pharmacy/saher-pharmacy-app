@@ -525,13 +525,30 @@ function employeeDayStats(st: Any, u: Any) {
   const itemsValue = itemSales.reduce((s: number, x: Any) => s + Number(x.retail || 0) * Number(x.qty || 0), 0);
   const share = itemSales.reduce((s: number, x: Any) => s + Number(x.share || 0), 0)
     + daily.reduce((s: number, d: Any) => s + Number(d.share || 0), 0);
-  return { tz, today, att, hours, dailyTotal, itemsQty, itemsValue, share };
+  // تفصيل مبيعات الأصناف: سطر لكل صنف، والمرتجعات (كمية سالبة) لوحدها
+  const byItem = new Map<string, Any>();
+  for (const x of itemSales) {
+    const qty = Number(x.qty || 0);
+    const key = (qty < 0 ? "return:" : "sale:") + (x.product_name || "صنف");
+    const line = byItem.get(key) || { name: x.product_name || "صنف", qty: 0, value: 0, isReturn: qty < 0 };
+    line.qty += Math.abs(qty);
+    line.value += Number(x.retail || 0) * qty;
+    byItem.set(key, line);
+  }
+  const itemLines = [...byItem.values()].filter((l) => l.qty > 0);
+  return { tz, today, att, hours, dailyTotal, itemsQty, itemsValue, share, itemLines };
+}
+function itemDetailLines(itemLines: Any[], cur: string) {
+  if (!itemLines.length) return ["مفيش مبيعات أصناف النهاردة"];
+  return itemLines.map((l) => l.isReturn
+    ? `• مرتجع ${l.name} × ${fmt(l.qty)} = -${fmt(Math.abs(l.value))} ${cur}`
+    : `• ${l.name} × ${fmt(l.qty)} = ${fmt(l.value)} ${cur}`);
 }
 function shortagesOf(st: Any) {
   return st.products.filter((p: Any) => Number(p.qty) <= Number(p.min_stock));
 }
 function shiftReportText(st: Any, u: Any, cur: string) {
-  const { tz, today, att, hours, dailyTotal, itemsQty, itemsValue, share } = employeeDayStats(st, u);
+  const { tz, today, att, hours, dailyTotal, itemsQty, itemsValue, share, itemLines } = employeeDayStats(st, u);
   const shortages = shortagesOf(st);
   return [
     "📋 تقرير نهاية الشيفت — ساهر صيدليتي",
@@ -541,6 +558,7 @@ function shiftReportText(st: Any, u: Any, cur: string) {
     att ? `الحضور: ${new Date(att.check_in).toLocaleTimeString("ar-EG", { timeZone: tz })} · ساعات الشيفت لحد دلوقتي: ${fmt(hours)} ساعة` : "الحضور: لسه ما اتسجلش حضور النهاردة",
     `مبيعاتي اليومية النهاردة: ${fmt(dailyTotal)} ${cur}`,
     `مبيعات الأصناف النهاردة: ${fmt(itemsQty)} علبة بقيمة ${fmt(itemsValue)} ${cur}`,
+    ...itemDetailLines(itemLines, cur),
     `نصيب ربحي النهاردة: ${fmt(share)} ${cur}`,
     shortages.length ? `النواقص اللي محتاجة طلب (${shortages.length}):` : "النواقص: مافيش نواقص تحتاج طلب ✅",
     ...shortages.map((p: Any) => `• ${p.name} (المتوفر ${fmt(p.qty)})`),
@@ -562,6 +580,7 @@ function teamReportText(st: Any, cur: string) {
       `👤 ${r.u.name} (${r.u.job_title || (r.u.role === "manager" ? "مدير" : "دكتور")})`,
       r.att ? `الحضور: ${new Date(r.att.check_in).toLocaleTimeString("ar-EG", { timeZone: r.tz })} · ساعاته لحد دلوقتي: ${fmt(r.hours)} ساعة` : "الحضور: لسه ما حضرش النهاردة",
       `مبيعاته اليومية: ${fmt(r.dailyTotal)} ${cur} · مبيعات الأصناف: ${fmt(r.itemsQty)} علبة بقيمة ${fmt(r.itemsValue)} ${cur}`,
+      ...itemDetailLines(r.itemLines, cur),
       `نصيب ربحه النهاردة: ${fmt(r.share)} ${cur}`,
       "",
     ]),

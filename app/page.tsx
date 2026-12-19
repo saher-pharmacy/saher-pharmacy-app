@@ -112,7 +112,7 @@ export default function Page() {
       <div className="grow">
         <h1 style={{ margin: 0, fontSize: 26 }}>ساهر صيدليتي</h1>
         <div className="muted">ساهر على نواقصك وصلاحيتك</div>
-        <div className="muted">{st.me.name} · <span className="badge">{manager ? "مدير" : "دكتور"}</span> · {st.pharmacy.name} · {st.me.mobile}</div>
+        <div className="muted">{st.me.name} · <span className="badge">{st.me.job_title || (manager ? "مدير" : "دكتور")}</span> · {st.pharmacy.name} · {st.me.mobile}</div>
       </div>
     </header>
 

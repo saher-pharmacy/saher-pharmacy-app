@@ -50,14 +50,15 @@ function downloadCSV(name: string, rows: any[][]) {
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = name; a.click();
 }
 
-const backupKey = (st: Any) => "saher_last_backup_" + st.pharmacy.id;
-function downloadBackup(st: Any) {
-  const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), pharmacy: st.pharmacy, team: st.team, products: st.products, movements: st.movements, sales: st.sales, attendance: st.attendance, dailySales: st.dailySales }, null, 2)], { type: "application/json" });
+// النسخة الاحتياطية بتتحفظ جوه البرنامج نفسه (جدول backups) مش بتنزل على الجهاز؛
+// التنزيل ده اختياري بس لو المدير طلب ينزّل آخر نسخة محفوظة.
+function downloadBackupData(data: Any, createdAt?: string) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
-  a.download = "نسخة-احتياطية-ساهر-" + new Date().toISOString().slice(0, 10) + ".json"; a.click();
+  a.download = "نسخة-احتياطية-ساهر-" + String(createdAt || new Date().toISOString()).slice(0, 10) + ".json"; a.click();
   URL.revokeObjectURL(a.href);
-  localStorage.setItem(backupKey(st), String(Date.now()));
 }
+const backupDate = (iso: string) => new Date(iso).toLocaleString("ar-EG", { dateStyle: "medium", timeStyle: "short" });
 
 export default function Page() {
   const [token, setToken] = useState<string | null>(null);
@@ -79,22 +80,24 @@ export default function Page() {
     } catch { /* خطأ شبكة مؤقت — المحاولة الجاية بعد 5 ثواني */ }
   }, [token]);
   useEffect(() => { load(); }, [load]);
-  const autoBackupDone = useRef(false);
-  // نسخة احتياطية تلقائية كل 12 ساعة للمدير بس، مرة واحدة في الجلسة
-  useEffect(() => {
-    if (!st || st.me.role !== "manager" || autoBackupDone.current) return;
-    autoBackupDone.current = true;
-    const last = Number(localStorage.getItem(backupKey(st)) || 0);
-    if (Date.now() - last >= 12 * 36e5) { downloadBackup(st); say("نزلت نسخة احتياطية تلقائية ✅"); }
-  }, [st]);
-  useEffect(() => { if (!token) return; const iv = setInterval(() => load(), 5000); const onVis = () => { if (!document.hidden) load(); }; document.addEventListener("visibilitychange", onVis); return () => { clearInterval(iv); document.removeEventListener("visibilitychange", onVis); }; }, [token, load]);
-
   const act = async (type: string, payload: Any = {}) => {
     const r = await fetch("/api/action", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ type, payload }) });
     const j = await r.json();
     if (!r.ok) { say(j.error || "حصل خطأ"); return null; }
     await load(); setTimeout(() => load(), 1200); return j;
   };
+  const autoBackupDone = useRef(false);
+  // نسخة احتياطية تلقائية كل 12 ساعة للمدير بس، مرة واحدة في الجلسة،
+  // وبتتحفظ جوه البرنامج (مش بتنزل على الجهاز) حسب آخر نسخة محفوظة فعلًا
+  useEffect(() => {
+    if (!st || st.me.role !== "manager" || autoBackupDone.current) return;
+    autoBackupDone.current = true;
+    const last = st.lastBackupAt ? new Date(st.lastBackupAt).getTime() : 0;
+    if (Date.now() - last >= 12 * 36e5)
+      act("saveBackup").then((j) => { if (j) say("اتحفظت نسخة احتياطية جوه البرنامج ✅"); });
+  }, [st]);
+  useEffect(() => { if (!token) return; const iv = setInterval(() => load(), 5000); const onVis = () => { if (!document.hidden) load(); }; document.addEventListener("visibilitychange", onVis); return () => { clearInterval(iv); document.removeEventListener("visibilitychange", onVis); }; }, [token, load]);
+
   const logout = async () => {
     await fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ mode: "logout" }) });
     localStorage.removeItem("saher_token"); setToken(null); setSt(null); say("اتسجلت بصمة انصرافك، مع السلامة 👋");
@@ -154,11 +157,23 @@ export default function Page() {
         <button role="menuitem" className="more-item" onClick={() => { const d = !dark; setDark(d); localStorage.setItem("saher_dark", d ? "1" : "0"); document.body.classList.toggle("dark", d); }}>
           <span className="more-icon">{dark ? "☀️" : "🌙"}</span>{dark ? "الوضع النهاري" : "الوضع الليلي"}
         </button>
-        {manager && <button role="menuitem" className="more-item" onClick={() => {
-          downloadBackup(st); say("نزلت النسخة الاحتياطية ✅"); setMore(false);
-        }}>
-          <span className="more-icon">💾</span>نسخة احتياطية للبيانات
-        </button>}
+        {manager && <>
+          <button role="menuitem" className="more-item" onClick={async () => {
+            const j = await act("saveBackup");
+            if (j) { say("اتحفظت نسخة احتياطية جوه البرنامج ✅"); setMore(false); }
+          }}>
+            <span className="more-icon">💾</span>حفظ نسخة احتياطية
+          </button>
+          <div className="muted" style={{ padding: "0 14px 6px", fontSize: 13 }}>
+            {st.lastBackupAt ? "آخر نسخة محفوظة: " + backupDate(st.lastBackupAt) : "مافيش نسخة محفوظة لسه — بتتحفظ لوحدها كل 12 ساعة"}
+          </div>
+          {st.lastBackupAt && <button role="menuitem" className="more-item" style={{ fontSize: 14 }} onClick={async () => {
+            const j = await act("getBackup");
+            if (j) { downloadBackupData(j.data, j.backup?.created_at); setMore(false); }
+          }}>
+            <span className="more-icon">⬇️</span>تنزيل آخر نسخة
+          </button>}
+        </>}
         <button role="menuitem" className="more-item danger" onClick={logout}>
           <span className="more-icon">🚪</span>تسجيل خروج (بصمة انصراف)
         </button>

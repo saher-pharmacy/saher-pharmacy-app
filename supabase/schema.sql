@@ -112,6 +112,13 @@ create table if not exists email_codes (
   created_at timestamptz not null default now()
 );
 
+create table if not exists backups (
+  id uuid primary key default gen_random_uuid(),
+  pharmacy_id uuid not null references pharmacies(id) on delete cascade,
+  data jsonb not null,
+  created_at timestamptz not null default now()
+);
+
 -- الأمان: تفعيل RLS ومنع الوصول المباشر من المتصفح تمامًا.
 -- التطبيق يصل للقاعدة من الخادم فقط بمفتاح service_role،
 -- وكل الصلاحيات (مدير/دكتور) تُفحص في كود الخادم.
@@ -125,6 +132,7 @@ alter table attendance enable row level security;
 alter table daily_sales enable row level security;
 alter table notification_reads enable row level security;
 alter table email_codes enable row level security;
+alter table backups enable row level security;
 -- لا توجد policies عامة عمدًا: anon/authenticated لا يصلان لأي جدول.
 grant all on all tables in schema public to service_role;
 grant all on all sequences in schema public to service_role;

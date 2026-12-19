@@ -14,15 +14,15 @@ const sb = usingSupabase ? createClient(url!, key!, {
 type Row = Record<string, any>;
 const mem: Record<string, Row[]> = ((globalThis as any).__saherMem ??= {
   pharmacies: [], users: [], sessions: [], products: [], movements: [],
-  sales: [], attendance: [], daily_sales: [], notification_reads: [], email_codes: [],
+  sales: [], attendance: [], daily_sales: [], notification_reads: [], email_codes: [], backups: [],
 });
 
 export const uid = () => crypto.randomUUID();
 export const nowISO = () => new Date().toISOString();
 
-export async function select(table: string, filters: Record<string, any> = {}): Promise<Row[]> {
-  if (!sb) return mem[table].filter((r) => Object.entries(filters).every(([k, v]) => r[k] === v));
-  let q: any = sb.from(table).select(table === "users" ? "id,pharmacy_id,name,mobile,email,email_verified,password_hash,role,disabled,profit_percent,salary,shift_hours,work_days,job_title,created_at" : "*");
+export async function select(table: string, filters: Record<string, any> = {}, columns?: string): Promise<Row[]> {
+  if (!sb) return (mem[table] ??= []).filter((r) => Object.entries(filters).every(([k, v]) => r[k] === v));
+  let q: any = sb.from(table).select(columns || (table === "users" ? "id,pharmacy_id,name,mobile,email,email_verified,password_hash,role,disabled,profit_percent,salary,shift_hours,work_days,job_title,created_at" : "*"));
   for (const [k, v] of Object.entries(filters)) q = q.eq(k, v);
   // Supabase/PostgREST يقطع الرد عند 1000 صف افتراضيًا؛ نرفع الحد حتى لا تختفي بيانات
   const { data, error } = await q.range(0, 9999);
@@ -33,13 +33,14 @@ export async function select(table: string, filters: Record<string, any> = {}): 
 // في وضع الذاكرة يطابق أول صف بلا id (انصراف الدكتور حدّث صف المدير).
 const NO_ID = new Set(["sessions", "notification_reads"]);
 const NO_CREATED = new Set(["sessions", "attendance", "daily_sales", "notification_reads"]);
+// backups له id وcreated_at في المخطط، فبيتضافوا تلقائيًا زي باقي الجداول.
 export async function insert(table: string, row: Row): Promise<Row> {
   const full: Row = { ...row };
   if (!NO_ID.has(table) && !full.id) full.id = uid();
   if (NO_ID.has(table)) delete full.id;
   if (!NO_CREATED.has(table) && !full.created_at) full.created_at = nowISO();
   if (NO_CREATED.has(table)) delete full.created_at;
-  if (!sb) { mem[table].push(full); return full; }
+  if (!sb) { (mem[table] ??= []).push(full); return full; }
   const { data, error } = await sb.from(table).insert(full).select().single();
   if (error) throw new Error(error.message);
   return data;

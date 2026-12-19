@@ -73,7 +73,7 @@ const pubUser = (u: any) => ({
 export async function stateFor(user: any, pharmacy: any) {
   const manager = user.role === "manager";
   // الفلترة بـ pharmacy_id في قاعدة البيانات نفسها، لا جلب كل الصيدليات والفلترة في JS
-  const [products, movements, sales, attendance, dailySales, team, reads] = await Promise.all([
+  const [products, movements, sales, attendance, dailySales, team, reads, backups] = await Promise.all([
     select("products", { pharmacy_id: pharmacy.id }),
     select("movements", { pharmacy_id: pharmacy.id }),
     select("sales", { pharmacy_id: pharmacy.id }),
@@ -81,6 +81,7 @@ export async function stateFor(user: any, pharmacy: any) {
     select("daily_sales", { pharmacy_id: pharmacy.id }),
     select("users", { pharmacy_id: pharmacy.id }),
     select("notification_reads", { user_id: user.id }),
+    manager ? select("backups", { pharmacy_id: pharmacy.id }, "id,created_at") : Promise.resolve([]),
   ]);
   const sortDesc = (a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at));
   return {
@@ -99,6 +100,8 @@ export async function stateFor(user: any, pharmacy: any) {
       .sort((a: any, b: any) => String(b.day).localeCompare(String(a.day))),
     team: manager ? team.map(pubUser) : [pubUser(user)],
     readAlerts: reads.map((r: any) => r.alert_key),
+    // آخر نسخة احتياطية محفوظة جوه البرنامج (للمدير بس) — الواجهة بتقارن بيها الـ12 ساعة
+    lastBackupAt: manager ? (backups.sort(sortDesc)[0]?.created_at ?? null) : null,
   };
 }
 
@@ -308,6 +311,47 @@ export async function handleAction(user: any, pharmacy: any, type: string, p: an
       if (String(p.next || "").length < 8) err("كلمة المرور الجديدة 8 حروف على الأقل");
       await update("users", user.id, { password_hash: hashPassword(String(p.next)) });
       return { ok: true };
+    }
+    case "saveBackup": {
+      needManager();
+      // نسخة احتياطية تتخزن جوه البرنامج (جدول backups) مش تنزل على جهاز المدير
+      const [products, movements, sales, attendance, dailySales, team] = await Promise.all([
+        select("products", { pharmacy_id: pharmacy.id }),
+        select("movements", { pharmacy_id: pharmacy.id }),
+        select("sales", { pharmacy_id: pharmacy.id }),
+        select("attendance", { pharmacy_id: pharmacy.id }),
+        select("daily_sales", { pharmacy_id: pharmacy.id }),
+        select("users", { pharmacy_id: pharmacy.id }),
+      ]);
+      const data = {
+        exported_at: nowISO(),
+        pharmacy: { id: pharmacy.id, name: pharmacy.name, country: pharmacy.country },
+        team: team.map(pubUser), // من غير أي كلمات مرور
+        products, movements, sales, attendance, dailySales,
+      };
+      const saved = await insert("backups", { pharmacy_id: pharmacy.id, data });
+      // نحتفظ بآخر 14 نسخة بس للصيدلية دي
+      const all = (await select("backups", { pharmacy_id: pharmacy.id }, "id,created_at"))
+        .sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at)));
+      for (const old of all.slice(14)) await remove("backups", old.id);
+      return { ok: true, backup: { id: saved.id, created_at: saved.created_at } };
+    }
+    case "listBackups": {
+      needManager();
+      const all = (await select("backups", { pharmacy_id: pharmacy.id }, "id,created_at"))
+        .sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at)));
+      return { ok: true, backups: all.slice(0, 14).map((b: any) => ({ id: b.id, created_at: b.created_at })) };
+    }
+    case "getBackup": {
+      // تنزيل اختياري لآخر نسخة محفوظة (أو نسخة معينة بـ id)
+      needManager();
+      const rows = p.id
+        ? await select("backups", { id: p.id, pharmacy_id: pharmacy.id })
+        : (await select("backups", { pharmacy_id: pharmacy.id }))
+            .sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at)));
+      const b = rows[0];
+      if (!b) err("مافيش نسخة احتياطية محفوظة لسه");
+      return { ok: true, backup: { id: b.id, created_at: b.created_at }, data: b.data };
     }
     default: err("طلب غير معروف");
   }

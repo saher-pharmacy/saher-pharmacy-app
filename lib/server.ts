@@ -154,10 +154,19 @@ export async function handleAction(user: any, pharmacy: any, type: string, p: an
     case "adjustQty": {
       const prod = (await select("products", { id: p.id }))[0];
       if (!prod || prod.pharmacy_id !== pharmacy.id) err("الصنف مش موجود");
-      const delta = Number(p.delta || 0);
-      const kind = p.kind || (delta < 0 ? "بيع" : "استلام");
+      const kind = p.kind || (Number(p.delta || 0) < 0 ? "بيع" : "استلام");
+      // المرتجع دايمًا علبة واحدة مهما اتبعت، عشان ما يبقاش باب لتضخيم المخزون
+      const delta = kind === "مرتجع" ? 1 : Number(p.delta || 0);
       // الاستلام (أي زيادة في المخزون) للمدير بس، حتى لا يُعاد بيع نفس العلبة لعمولة متكررة
-      if (kind === "استلام" || delta > 0) needManager();
+      // المرتجع استثناء مسموح للدكتور لأنه مربوط ببيع سابق (بيتفحص تحت في السيرفر)
+      if (kind !== "مرتجع" && (kind === "استلام" || delta > 0)) needManager();
+      if (kind === "مرتجع") {
+        // صافي المباع من حركات الصنف نفسه: بيع بالسالب ومرتجع بالموجب
+        const moves = await select("movements", { pharmacy_id: pharmacy.id, product_id: prod.id });
+        const netSold = -moves.filter((m: any) => m.kind === "بيع" || m.kind === "مرتجع")
+          .reduce((s: number, m: any) => s + Number(m.qty_change || 0), 0);
+        if (netSold < 1) err(`مافيش بيع مسجل للصنف «${prod.name}» يترجع — المرتجع لازم يكون مقابل بيع سابق`);
+      }
       if (delta < 0 && kind === "بيع" && prod.expiry && String(prod.expiry).slice(0, 10) < dayIn(TZ[pharmacy.country]))
         err(`الصنف «${prod.name}» منتهي الصلاحية (${String(prod.expiry).slice(0, 10)}) — ما ينفعش يتباع`);
       const newQty = Math.max(0, Number(prod.qty) + delta);
@@ -165,8 +174,10 @@ export async function handleAction(user: any, pharmacy: any, type: string, p: an
       await update("products", prod.id, { qty: newQty });
       await insert("movements", { pharmacy_id: pharmacy.id, user_id: user.id, product_id: prod.id, product_name: prod.name, kind, qty_change: applied });
       let share: number | null = null;
-      if (delta < 0 && kind === "بيع") {
-        const qty = Math.abs(applied);
+      if ((delta < 0 && kind === "بيع") || kind === "مرتجع") {
+        // المرتجع سجل بيع سالب بنفس منطق الربح/النصيب وبنسبة اللي عمل المرتجع،
+        // فتقارير الربح والرواتب تتظبط لوحدها
+        const qty = kind === "مرتجع" ? -Math.abs(applied) : Math.abs(applied);
         const profit = prod.retail != null && prod.wholesale != null ? (Number(prod.retail) - Number(prod.wholesale)) * qty : 0;
         const percent = Number(user.profit_percent || 0);
         share = Math.round(profit * percent) / 100;

@@ -50,6 +50,15 @@ function downloadCSV(name: string, rows: any[][]) {
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = name; a.click();
 }
 
+const backupKey = (st: Any) => "saher_last_backup_" + st.pharmacy.id;
+function downloadBackup(st: Any) {
+  const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), pharmacy: st.pharmacy, team: st.team, products: st.products, movements: st.movements, sales: st.sales, attendance: st.attendance, dailySales: st.dailySales }, null, 2)], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+  a.download = "نسخة-احتياطية-ساهر-" + new Date().toISOString().slice(0, 10) + ".json"; a.click();
+  URL.revokeObjectURL(a.href);
+  localStorage.setItem(backupKey(st), String(Date.now()));
+}
+
 export default function Page() {
   const [token, setToken] = useState<string | null>(null);
   const [st, setSt] = useState<Any | null>(null);
@@ -70,6 +79,14 @@ export default function Page() {
     } catch { /* خطأ شبكة مؤقت — المحاولة الجاية بعد 5 ثواني */ }
   }, [token]);
   useEffect(() => { load(); }, [load]);
+  const autoBackupDone = useRef(false);
+  // نسخة احتياطية تلقائية كل 12 ساعة للمدير بس، مرة واحدة في الجلسة
+  useEffect(() => {
+    if (!st || st.me.role !== "manager" || autoBackupDone.current) return;
+    autoBackupDone.current = true;
+    const last = Number(localStorage.getItem(backupKey(st)) || 0);
+    if (Date.now() - last >= 12 * 36e5) { downloadBackup(st); say("نزلت نسخة احتياطية تلقائية ✅"); }
+  }, [st]);
   useEffect(() => { if (!token) return; const iv = setInterval(() => load(), 5000); const onVis = () => { if (!document.hidden) load(); }; document.addEventListener("visibilitychange", onVis); return () => { clearInterval(iv); document.removeEventListener("visibilitychange", onVis); }; }, [token, load]);
 
   const act = async (type: string, payload: Any = {}) => {
@@ -120,7 +137,7 @@ export default function Page() {
     {tab === "alerts" && <Alerts st={st} alerts={alerts} act={act} say={say} />}
     {tab === "reorder" && <Reorder st={st} say={say} />}
     {tab === "movements" && <Movements st={st} />}
-    {tab === "attendance" && <Attendance st={st} manager={manager} />}
+    {tab === "attendance" && <Attendance st={st} manager={manager} cur={cur} say={say} />}
     {tab === "profits" && <Profits st={st} cur={cur} manager={manager} />}
     {tab === "payroll" && <Payroll st={st} cur={cur} manager={manager} />}
     {tab === "team" && manager && <Team st={st} act={act} say={say} cur={cur} />}
@@ -138,10 +155,7 @@ export default function Page() {
           <span className="more-icon">{dark ? "☀️" : "🌙"}</span>{dark ? "الوضع النهاري" : "الوضع الليلي"}
         </button>
         {manager && <button role="menuitem" className="more-item" onClick={() => {
-          const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), pharmacy: st.pharmacy, team: st.team, products: st.products, movements: st.movements, sales: st.sales, attendance: st.attendance, dailySales: st.dailySales }, null, 2)], { type: "application/json" });
-          const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
-          a.download = "نسخة-احتياطية-ساهر-" + new Date().toISOString().slice(0, 10) + ".json"; a.click();
-          URL.revokeObjectURL(a.href); say("نزلت النسخة الاحتياطية ✅"); setMore(false);
+          downloadBackup(st); say("نزلت النسخة الاحتياطية ✅"); setMore(false);
         }}>
           <span className="more-icon">💾</span>نسخة احتياطية للبيانات
         </button>}
@@ -401,6 +415,7 @@ function Products({ st, act, say, cur, manager }: Any) {
         </div>
         <div className="row" style={{ marginTop: 10 }}>
           <button className="btn ghost" onClick={async () => { const r = await act("adjustQty", { id: p.id, delta: -1, kind: "بيع" }); if (r) say(r.share ? `اتباعت علبة — نصيبك من الربح ${fmt(r.share)} ${cur} 🎉` : "اتباعت علبة ✅"); }}>− بيع</button>
+          <button className="btn ghost" onClick={async () => { if (!confirm(`تسجيل مرتجع علبة من «${p.name}»؟`)) return; const r = await act("adjustQty", { id: p.id, delta: 1, kind: "مرتجع" }); if (r) say(r.share ? `اتسجل المرتجع — اتخصم من نصيبك ${fmt(Math.abs(r.share))} ${cur}` : "اتسجل المرتجع ✅"); }}>↩️ مرتجع</button>
           {manager && <button className="btn ghost" onClick={() => act("adjustQty", { id: p.id, delta: 1, kind: "استلام" })}>+ استلام</button>}
           <button className="btn ghost" onClick={() => setForm(p)}>✏️ تعديل</button>
           {manager && <button className="btn danger" onClick={() => confirm("حذف الصنف؟") && act("deleteProduct", { id: p.id })}>حذف</button>}
@@ -481,7 +496,50 @@ function Movements({ st }: Any) {
     {!st.movements.length && <p className="muted">لسه مافيش حركات.</p>}</div>);
 }
 
-function Attendance({ st, manager }: Any) {
+function shiftReportText(st: Any, u: Any, cur: string) {
+  const tz = st.pharmacy.country === "eg" ? "Africa/Cairo" : "Asia/Riyadh";
+  const dayOf = (d: any) => new Date(d).toLocaleDateString("en-CA", { timeZone: tz });
+  const today = dayOf(new Date());
+  const att = st.attendance.find((a: Any) => a.user_id === u.id && a.day === today);
+  const hours = att ? Math.max(0, ((att.check_out ? new Date(att.check_out).getTime() : Date.now()) - new Date(att.check_in).getTime()) / 36e5) : 0;
+  const daily = st.dailySales.filter((d: Any) => d.user_id === u.id && d.day === today);
+  const itemSales = st.sales.filter((s: Any) => s.user_id === u.id && dayOf(s.created_at) === today);
+  const dailyTotal = daily.reduce((s: number, d: Any) => s + Number(d.amount || 0), 0);
+  const itemsQty = itemSales.reduce((s: number, x: Any) => s + Number(x.qty || 0), 0);
+  const itemsValue = itemSales.reduce((s: number, x: Any) => s + Number(x.retail || 0) * Number(x.qty || 0), 0);
+  const share = itemSales.reduce((s: number, x: Any) => s + Number(x.share || 0), 0)
+    + daily.reduce((s: number, d: Any) => s + Number(d.share || 0), 0);
+  const shortages = st.products.filter((p: Any) => Number(p.qty) <= Number(p.min_stock));
+  return [
+    "📋 تقرير نهاية الشيفت — ساهر صيدليتي",
+    `الموظف: ${u.name} (${u.job_title || (u.role === "manager" ? "مدير" : "دكتور")})`,
+    `الصيدلية: ${st.pharmacy.name}`,
+    `التاريخ: ${today}`,
+    att ? `الحضور: ${new Date(att.check_in).toLocaleTimeString("ar-EG", { timeZone: tz })} · ساعات الشيفت لحد دلوقتي: ${fmt(hours)} ساعة` : "الحضور: لسه ما اتسجلش حضور النهاردة",
+    `مبيعاتي اليومية النهاردة: ${fmt(dailyTotal)} ${cur}`,
+    `مبيعات الأصناف النهاردة: ${fmt(itemsQty)} علبة بقيمة ${fmt(itemsValue)} ${cur}`,
+    `نصيب ربحي النهاردة: ${fmt(share)} ${cur}`,
+    shortages.length ? `النواقص اللي محتاجة طلب (${shortages.length}):` : "النواقص: مافيش نواقص تحتاج طلب ✅",
+    ...shortages.map((p: Any) => `• ${p.name} (المتوفر ${fmt(p.qty)})`),
+  ].join("\n");
+}
+function ShiftReportButton({ st, u, cur, say }: Any) {
+  const [fallback, setFallback] = useState("");
+  const run = () => {
+    const text = shiftReportText(st, u, cur);
+    // النسخ يبدأ الأول وواتساب يتفتح في نفس الدوسة عشان المتصفح ما يحجبوش
+    const copied = navigator.clipboard?.writeText(text).then(() => true).catch(() => false) ?? Promise.resolve(false);
+    window.open("https://wa.me/?text=" + encodeURIComponent(text), "_blank");
+    copied.then((ok) => { if (ok) { setFallback(""); say("اتنسخ تقرير نهاية الشيفت 📋"); } else setFallback(text); });
+  };
+  return (<>
+    <button className="btn ghost" style={{ borderRadius: 14, marginTop: 8, width: "100%" }} onClick={run}>📋 تقرير نهاية الشيفت</button>
+    {fallback && <textarea className="inp" readOnly rows={6} value={fallback} style={{ marginTop: 8, width: "100%" }}
+      onFocus={(e) => e.target.select()} aria-label="تقرير نهاية الشيفت للنسخ اليدوي" />}
+  </>);
+}
+
+function Attendance({ st, manager, cur, say }: Any) {
   const nameOf = (id: string) => st.team.find((u: Any) => u.id === id)?.name || (id === st.me.id ? st.me.name : "");
   const today = st.attendance.find((a: Any) => a.user_id === st.me.id && a.day === todayLocal());
   return (<>
@@ -490,6 +548,7 @@ function Attendance({ st, manager }: Any) {
         <Counter from={today.check_in} to={today.check_out} />
         <span className="muted">{today.check_out ? "انصراف " + new Date(today.check_out).toLocaleTimeString("ar-EG") : "لسه حاضر"}</span></div>
         : <p className="muted">لسه ما اتسجلش حضور النهاردة.</p>}
+      <ShiftReportButton st={st} u={st.me} cur={cur} say={say} />
     </div>
     <div className="card"><div className="row"><h3 className="grow">{manager ? "حضور الفريق — السجل الكامل" : "سجل حضوري"}</h3>
       <button className="btn ghost" onClick={() => downloadCSV("الحضور.csv", [["الاسم", "اليوم", "حضور", "انصراف"], ...st.attendance.map((a: Any) => [nameOf(a.user_id), a.day, new Date(a.check_in).toLocaleString("ar-EG"), a.check_out ? new Date(a.check_out).toLocaleString("ar-EG") : ""])])}>تصدير CSV</button></div>
@@ -649,6 +708,7 @@ function Team({ st, act, say, cur }: Any) {
               style={{ borderRadius: 14, padding: "10px 4px" }}
               onClick={async () => { if (await act("setJobTitle", { userId: u.id, title })) { say(`بقت وظيفة ${u.name}: ${title} ✅`); setJobOpen({ ...jobOpen, [u.id]: false }); } }}>{title}</button>)}
         </div>}
+        <ShiftReportButton st={st} u={u} cur={cur} say={say} />
         <div className="muted" style={{ marginTop: 6 }}>المحفوظ: راتب {u.salary || 0} {cur} · نسبة ربح {u.profit_percent || 0}٪ · شيفت {u.shift_hours || 0} ساعة · {u.work_days || 0} يوم/شهر</div>
         <div className="row" style={{ alignItems: "end" }}>
           <div><label>الراتب الشهري ({cur})</label><input className="inp" style={{ width: 130 }} type="number" min="0" placeholder="مثال: 5000" value={val(u, "salary")} onChange={(e) => setE(u, "salary", e.target.value)} /></div>

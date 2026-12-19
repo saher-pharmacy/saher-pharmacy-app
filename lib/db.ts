@@ -24,8 +24,14 @@ export async function select(table: string, filters: Record<string, any> = {}): 
   if (error) throw new Error(error.message);
   return data ?? [];
 }
+const NO_ID = new Set(["sessions", "attendance", "daily_sales", "notification_reads"]);
+const NO_CREATED = new Set(["sessions", "attendance", "daily_sales", "notification_reads"]);
 export async function insert(table: string, row: Row): Promise<Row> {
-  const full = { id: row.id ?? uid(), created_at: row.created_at ?? nowISO(), ...row };
+  const full: Row = { ...row };
+  if (!NO_ID.has(table) && !full.id) full.id = uid();
+  if (NO_ID.has(table)) delete full.id;
+  if (!NO_CREATED.has(table) && !full.created_at) full.created_at = nowISO();
+  if (NO_CREATED.has(table)) delete full.created_at;
   if (!sb) { mem[table].push(full); return full; }
   const { data, error } = await sb.from(table).insert(full).select().single();
   if (error) throw new Error(error.message);

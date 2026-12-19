@@ -5,7 +5,11 @@ import crypto from "crypto";
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
 export const usingSupabase = Boolean(url && key);
-const sb = usingSupabase ? createClient(url!, key!, { auth: { persistSession: false } }) : null;
+const sb = usingSupabase ? createClient(url!, key!, {
+  auth: { persistSession: false },
+  // منع كاش Next.js لطلبات fetch: بدونه كانت بيانات الفريق تظهر قديمة لدقائق
+  global: { fetch: (input: any, init: any = {}) => fetch(input, { ...init, cache: "no-store" }) },
+}) : null;
 
 type Row = Record<string, any>;
 const mem: Record<string, Row[]> = ((globalThis as any).__saherMem ??= {

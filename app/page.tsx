@@ -137,6 +137,14 @@ export default function Page() {
         <button role="menuitem" className="more-item" onClick={() => { const d = !dark; setDark(d); localStorage.setItem("saher_dark", d ? "1" : "0"); document.body.classList.toggle("dark", d); }}>
           <span className="more-icon">{dark ? "☀️" : "🌙"}</span>{dark ? "الوضع النهاري" : "الوضع الليلي"}
         </button>
+        {manager && <button role="menuitem" className="more-item" onClick={() => {
+          const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), pharmacy: st.pharmacy, team: st.team, products: st.products, movements: st.movements, sales: st.sales, attendance: st.attendance, dailySales: st.dailySales }, null, 2)], { type: "application/json" });
+          const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+          a.download = "نسخة-احتياطية-ساهر-" + new Date().toISOString().slice(0, 10) + ".json"; a.click();
+          URL.revokeObjectURL(a.href); say("نزلت النسخة الاحتياطية ✅"); setMore(false);
+        }}>
+          <span className="more-icon">💾</span>نسخة احتياطية للبيانات
+        </button>}
         <button role="menuitem" className="more-item danger" onClick={logout}>
           <span className="more-icon">🚪</span>تسجيل خروج (بصمة انصراف)
         </button>

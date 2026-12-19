@@ -180,14 +180,33 @@ function Auth({ onDone, toast }: Any) {
   const [verify, setVerify] = useState<Any | null>(null);
   const [code, setCode] = useState("");
   const [cool, setCool] = useState(0);
+  const [forgot, setForgot] = useState<string | null>(null); // "request" | "reset"
+  const [msg, setMsg] = useState("");
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
   useEffect(() => { if (!cool) return; const i = setInterval(() => setCool((c) => Math.max(0, c - 1)), 1000); return () => clearInterval(i); }, [cool > 0]);
   const call = async (body: Any) => {
     const r = await fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     return { ok: r.ok, j: await r.json() };
   };
-  const submit = async () => {
+  const requestReset = async () => {
+    setErr(""); setMsg("");
+    const { ok, j } = await call({ mode: "forgot", mobile: f.mobile });
+    if (!ok) return setErr(j.error);
+    setMsg(j.message || "لو الرقم مسجل هيوصلك كود على الإيميل");
+    setCode(""); setCool(60); setForgot("reset");
+  };
+  const submitReset = async () => {
     setErr("");
+    if (String(f.newPassword || "").length < 8) return setErr("كلمة المرور الجديدة 8 حروف على الأقل");
+    if (f.newPassword !== f.confirmPassword) return setErr("كلمة المرور وتأكيدها مش زي بعض");
+    const { ok, j } = await call({ mode: "reset", mobile: f.mobile, code, password: f.newPassword, confirm: f.confirmPassword });
+    if (!ok) return setErr(j.error);
+    setForgot(null); setMode("login"); setCode("");
+    setF({ ...f, password: "", newPassword: "", confirmPassword: "" });
+    setMsg(j.message || "اتغيرت كلمة المرور ✅ سجّل دخول بالجديدة");
+  };
+  const submit = async () => {
+    setErr(""); setMsg("");
     const { ok, j } = await call({ mode, role, country, ...f });
     if (!ok) return setErr(j.error);
     if (j.needsVerification) { setVerify(j); setCode(""); setCool(60); return; }
@@ -211,7 +230,31 @@ function Auth({ onDone, toast }: Any) {
       <h1 style={{ margin: "10px 0 2px" }}>ساهر صيدليتي</h1><div className="muted">ساهر على نواقصك وصلاحيتك</div>
 </div>
     <div className="card">
-      {verify ? <>
+      {forgot ? <>
+        <h2 style={{ marginTop: 0 }}>🔑 نسيت كلمة المرور</h2>
+        {forgot === "request" ? <>
+          <p style={{ margin: "0 0 4px" }}>اكتب رقم موبايلك وهنبعتلك كود من 6 أرقام على إيميلك المسجل.</p>
+          <label>رقم الموبايل</label>
+          <input className="inp" inputMode="tel" placeholder="01xxxxxxxxx أو 05xxxxxxxx" value={f.mobile || ""} onChange={set("mobile")} />
+          {err && <p style={{ color: "#a33b2e" }}>{err}</p>}
+          <button className="btn" style={{ width: "100%", marginTop: 16 }} onClick={requestReset}>ابعت الكود على الإيميل</button>
+        </> : <>
+          {msg && <p style={{ color: "#0e7a5f", margin: "0 0 4px" }}>{msg}</p>}
+          <label>الكود اللي وصلك على الإيميل</label>
+          <input className="inp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="------"
+            style={{ textAlign: "center", fontSize: 26, letterSpacing: 8 }} dir="ltr"
+            value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} />
+          <label>كلمة المرور الجديدة (8 حروف على الأقل)</label>
+          <input className="inp" type="password" value={f.newPassword || ""} onChange={set("newPassword")} />
+          <label>تأكيد كلمة المرور الجديدة</label>
+          <input className="inp" type="password" value={f.confirmPassword || ""} onChange={set("confirmPassword")} />
+          {err && <p style={{ color: "#a33b2e" }}>{err}</p>}
+          <button className="btn" style={{ width: "100%", marginTop: 16 }} onClick={submitReset}>غيّر كلمة المرور</button>
+          <button className="btn ghost" style={{ width: "100%", marginTop: 10 }} disabled={cool > 0} onClick={requestReset}>
+            {cool ? `إعادة إرسال الكود بعد ${cool} ثانية` : "إعادة إرسال الكود"}</button>
+        </>}
+        <button className="btn ghost" style={{ width: "100%", marginTop: 10 }} onClick={() => { setForgot(null); setErr(""); setMsg(""); }}>رجوع لتسجيل الدخول</button>
+      </> : verify ? <>
         <h2 style={{ marginTop: 0 }}>📧 تأكيد الإيميل</h2>
         <p>بعتنا رمز تأكيد من 6 أرقام على إيميلك <b dir="ltr">{verify.email}</b>. اكتبه هنا عشان تفعّل حسابك، الرمز صالح 10 دقائق.</p>
         <label>رمز التأكيد</label>
@@ -249,8 +292,10 @@ function Auth({ onDone, toast }: Any) {
       <input className="inp" inputMode="tel" placeholder="01xxxxxxxxx أو 05xxxxxxxx" value={f.mobile || ""} onChange={set("mobile")} />
       <label>كلمة المرور</label>
       <input className="inp" type="password" value={f.password || ""} onChange={set("password")} />
+      {msg && <p style={{ color: "#0e7a5f" }}>{msg}</p>}
       {err && <p style={{ color: "#a33b2e" }}>{err}</p>}
       <button className="btn" style={{ width: "100%", marginTop: 16 }} onClick={submit}>{mode === "login" ? "دخول (بصمة حضور)" : "إنشاء الحساب"}</button>
+      {mode === "login" && <button className="btn ghost" style={{ width: "100%", marginTop: 10 }} onClick={() => { setForgot("request"); setErr(""); setMsg(""); }}>نسيت كلمة المرور؟</button>}
       <p className="muted" style={{ textAlign: "center" }}>أول دخول في اليوم = بصمة حضور · تسجيل الخروج = بصمة انصراف</p>
       </>}
     </div>

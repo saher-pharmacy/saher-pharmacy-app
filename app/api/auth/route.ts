@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { select, insert, update } from "@/lib/db";
+import { select, insert, update, removeWhere } from "@/lib/db";
 import { normalizeMobile, hashPassword, verifyPassword, createSession, destroySession, recordCheckIn, recordCheckOut, userFromToken, inviteCode } from "@/lib/server";
 import { validEmail, maskEmail, emailConfigured, sendEmailCode, verifyEmailCode, EmailError } from "@/lib/email";
 
@@ -17,6 +17,36 @@ export async function POST(req: NextRequest) {
       if (ctx) await recordCheckOut(ctx.user, ctx.pharmacy);
       await destroySession(token);
       return NextResponse.json({ ok: true });
+    }
+    if (p.mode === "forgot") {
+      // طلب رمز إعادة تعيين كلمة المرور. الرد عام دايمًا عشان ما نكشفش
+      // إن الرقم مسجل ولا لأ، وأي خطأ إرسال بيتدفن في نفس الرد العام.
+      const generic = NextResponse.json({ ok: true, message: "لو الرقم مسجل هيوصلك كود على الإيميل" });
+      const norm = normalizeMobile(p.mobile);
+      if (!norm) return bad("رقم الموبايل مش صحيح");
+      const user = (await select("users", { mobile: norm.mobile }))[0];
+      if (user && !user.disabled && user.email && user.email_verified) {
+        try { await sendEmailCode(user, false, "reset"); } catch { /* رد عام مهما حصل */ }
+      }
+      return generic;
+    }
+    if (p.mode === "reset") {
+      // إعادة تعيين كلمة المرور بالرمز. كل أخطاء الحساب/الرمز برسالة عامة
+      // واحدة عشان ما نكشفش إن الرقم مسجل ولا لأ.
+      const genericErr = () => bad("الكود غلط أو انتهت صلاحيته — اطلب كود جديد وحاول تاني", 400);
+      if (String(p.password || "").length < 8) return bad("كلمة المرور الجديدة 8 حروف على الأقل");
+      if (p.confirm !== undefined && String(p.confirm) !== String(p.password))
+        return bad("كلمة المرور وتأكيدها مش زي بعض");
+      const norm = normalizeMobile(p.mobile);
+      if (!norm) return genericErr();
+      const user = (await select("users", { mobile: norm.mobile }))[0];
+      if (!user || user.disabled || !user.email || !user.email_verified) return genericErr();
+      try { await verifyEmailCode(user, p.code, "reset"); }
+      catch { return genericErr(); }
+      await update("users", user.id, { password_hash: hashPassword(String(p.password)) });
+      await removeWhere("sessions", { user_id: user.id });
+      await removeWhere("email_codes", { user_id: user.id });
+      return NextResponse.json({ ok: true, message: "اتغيرت كلمة المرور ✅ سجّل دخول بالجديدة" });
     }
     if (p.mode === "verify" || p.mode === "resend") {
       const norm = normalizeMobile(p.mobile);

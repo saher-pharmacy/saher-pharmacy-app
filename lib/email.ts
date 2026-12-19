@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { select, insert, update, removeWhere } from "./db";
+import { select, insert, update, remove } from "./db";
 
 // تأكيد الإيميل برمز 6 أرقام.
 // الإرسال الأساسي عبر Gmail SMTP (nodemailer): GMAIL_USER, GMAIL_APP_PASSWORD
@@ -31,26 +31,44 @@ export const maskEmail = (email: string) => {
   return (name.length <= 2 ? name[0] + "*" : name.slice(0, 2) + "***") + "@" + domain;
 };
 
-const codeHash = (userId: string, code: string) =>
-  crypto.createHash("sha256").update(userId + ":" + code).digest("hex");
+// غرض الرمز: تأكيد الإيميل عند التسجيل، أو إعادة تعيين كلمة المرور.
+// الجدول email_codes ما فيهوش عمود غرض، فبنميّز في قيمة code_hash نفسها:
+// رموز إعادة التعيين بتتخزن ببادئة "reset:" وبـhash مختلف، فمستحيل رمز
+// تأكيد يشتغل لإعادة التعيين أو العكس، من غير أي تغيير في مخطط القاعدة.
+export type CodePurpose = "verify" | "reset";
+const codeHash = (userId: string, code: string, purpose: CodePurpose = "verify") =>
+  purpose === "reset"
+    ? "reset:" + crypto.createHash("sha256").update(userId + ":reset:" + code).digest("hex")
+    : crypto.createHash("sha256").update(userId + ":" + code).digest("hex");
+const isPurposeRow = (row: any, purpose: CodePurpose) =>
+  purpose === "reset"
+    ? String(row.code_hash).startsWith("reset:")
+    : !String(row.code_hash).startsWith("reset:");
+const purposeRows = async (userId: string, purpose: CodePurpose) =>
+  (await select("email_codes", { user_id: userId }))
+    .filter((r: any) => isPurposeRow(r, purpose))
+    .sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at)));
 
 export class EmailError extends Error { status: number; constructor(m: string, status = 503) { super(m); this.status = status; } }
 
 const escapeHtml = (s: string) => String(s).replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
-const subject = "رمز تأكيد حسابك في ساهر صيدليتي";
-const htmlBody = (name: string, code: string) =>
+const subjectFor = (purpose: CodePurpose) =>
+  purpose === "reset"
+    ? "رمز إعادة تعيين كلمة المرور في ساهر صيدليتي"
+    : "رمز تأكيد حسابك في ساهر صيدليتي";
+const htmlBody = (name: string, code: string, purpose: CodePurpose) =>
   `<div dir="rtl" style="font-family:sans-serif;text-align:right">
         <h2>ساهر صيدليتي</h2>
-        <p>أهلًا ${escapeHtml(name)}، رمز تأكيد حسابك هو:</p>
+        <p>أهلًا ${escapeHtml(name)}، ${purpose === "reset" ? "رمز إعادة تعيين كلمة المرور هو" : "رمز تأكيد حسابك هو"}:</p>
         <p style="font-size:32px;font-weight:bold;letter-spacing:6px" dir="ltr">${code}</p>
         <p>الرمز صالح لمدة 10 دقائق. لو ما طلبتش الرمز ده تجاهل الرسالة.</p></div>`;
-const textBody = (code: string) =>
-  `رمز تأكيد حسابك في ساهر صيدليتي: ${code} — صالح لمدة 10 دقائق.`;
+const textBody = (code: string, purpose: CodePurpose) =>
+  `${purpose === "reset" ? "رمز إعادة تعيين كلمة المرور" : "رمز تأكيد حسابك"} في ساهر صيدليتي: ${code} — صالح لمدة 10 دقائق.`;
 const sendFailed = () =>
-  new EmailError("مش قادرين نبعت رمز التأكيد دلوقتي — جرّب إعادة الإرسال بعد شوية");
+  new EmailError("مش قادرين نبعت الرمز دلوقتي — جرّب إعادة الإرسال بعد شوية");
 
-async function sendViaGmail(to: string, name: string, code: string) {
+async function sendViaGmail(to: string, name: string, code: string, purpose: CodePurpose) {
   const nodemailer = (await import("nodemailer")).default;
   const transporter = nodemailer.createTransport({
     service: "gmail",
@@ -59,62 +77,61 @@ async function sendViaGmail(to: string, name: string, code: string) {
   try {
     await transporter.sendMail({
       from: `"ساهر صيدليتي" <${process.env.GMAIL_USER}>`,
-      to, subject, html: htmlBody(name, code), text: textBody(code),
+      to, subject: subjectFor(purpose), html: htmlBody(name, code, purpose), text: textBody(code, purpose),
     });
   } catch { throw sendFailed(); }
 }
 
-async function sendViaBrevo(to: string, name: string, code: string) {
+async function sendViaBrevo(to: string, name: string, code: string, purpose: CodePurpose) {
   const r = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
     headers: { "Content-Type": "application/json", "api-key": process.env.BREVO_API_KEY! },
     body: JSON.stringify({
       sender: { email: process.env.BREVO_SENDER_EMAIL, name: process.env.BREVO_SENDER_NAME || "ساهر صيدليتي" },
       to: [{ email: to, name }],
-      subject,
-      htmlContent: htmlBody(name, code),
-      textContent: textBody(code),
+      subject: subjectFor(purpose),
+      htmlContent: htmlBody(name, code, purpose),
+      textContent: textBody(code, purpose),
     }),
   });
   if (!r.ok) throw sendFailed();
 }
 
-// ينشئ رمزًا جديدًا (يلغي القديم) ويرسله. يحترم مهلة 60 ثانية بين الإرسالات
-// إلا إذا force (أول إرسال بعد التسجيل).
-export async function sendEmailCode(user: any, force = false) {
+// ينشئ رمزًا جديدًا لغرض معيّن (يلغي القديم لنفس الغرض بس) ويرسله.
+// يحترم مهلة 60 ثانية بين الإرسالات لنفس الغرض إلا إذا force (أول إرسال بعد التسجيل).
+export async function sendEmailCode(user: any, force = false, purpose: CodePurpose = "verify") {
   if (!emailConfigured())
     throw new EmailError("خدمة إرسال البريد غير مهيأة — كلّم إدارة التطبيق");
-  const existing = (await select("email_codes", { user_id: user.id }))
-    .sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at)));
+  const existing = await purposeRows(user.id, purpose);
   if (!force && existing[0] && Date.now() - new Date(existing[0].created_at).getTime() < 60_000)
     throw new EmailError("استنى دقيقة قبل ما تطلب رمز جديد");
   const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
-  await removeWhere("email_codes", { user_id: user.id });
+  for (const r of existing) await remove("email_codes", r.id);
   await insert("email_codes", {
-    user_id: user.id, code_hash: codeHash(user.id, code),
+    user_id: user.id, code_hash: codeHash(user.id, code, purpose),
     expires_at: new Date(Date.now() + 10 * 60_000).toISOString(), attempts: 0,
   });
-  if (devLogEnabled()) { console.log(`[EMAIL_OTP_DEV] code for ${user.email}: ${code}`); return; }
-  if (gmailConfigured()) await sendViaGmail(user.email, user.name, code);
-  else await sendViaBrevo(user.email, user.name, code);
+  if (devLogEnabled()) { console.log(`[EMAIL_OTP_DEV] ${purpose} code for ${user.email}: ${code}`); return; }
+  if (gmailConfigured()) await sendViaGmail(user.email, user.name, code, purpose);
+  else await sendViaBrevo(user.email, user.name, code, purpose);
 }
 
-// يتحقق من الرمز. يرجع true عند النجاح، ويرمي EmailError برسالة عربية عند الفشل.
-export async function verifyEmailCode(user: any, rawCode: any) {
+// يتحقق من رمز لغرض معيّن. يرجع true عند النجاح، ويرمي EmailError برسالة عربية عند الفشل.
+export async function verifyEmailCode(user: any, rawCode: any, purpose: CodePurpose = "verify") {
   const code = String(rawCode || "").replace(/\D/g, "");
   if (code.length !== 6) throw new EmailError("اكتب الرمز المكوّن من 6 أرقام", 400);
-  const rows = (await select("email_codes", { user_id: user.id }))
-    .sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at)));
+  const rows = await purposeRows(user.id, purpose);
   const row = rows[0];
   if (!row) throw new EmailError("مفيش رمز نشط — اطلب رمز جديد", 400);
   if (new Date(row.expires_at) < new Date()) throw new EmailError("الرمز انتهت صلاحيته — اطلب رمز جديد", 400);
   if (Number(row.attempts || 0) >= 5) throw new EmailError("محاولات كتير غلط — اطلب رمز جديد", 400);
-  const ok = crypto.timingSafeEqual(
-    Buffer.from(codeHash(user.id, code), "hex"), Buffer.from(String(row.code_hash), "hex"));
+  const expected = Buffer.from(codeHash(user.id, code, purpose), "utf8");
+  const stored = Buffer.from(String(row.code_hash), "utf8");
+  const ok = expected.length === stored.length && crypto.timingSafeEqual(expected, stored);
   if (!ok) {
     await update("email_codes", row.id, { attempts: Number(row.attempts || 0) + 1 });
     throw new EmailError("الرمز غلط — اتأكد منه وحاول تاني", 400);
   }
-  await removeWhere("email_codes", { user_id: user.id });
+  for (const r of rows) await remove("email_codes", r.id);
   return true;
 }

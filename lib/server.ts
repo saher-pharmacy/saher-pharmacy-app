@@ -161,6 +161,42 @@ export async function handleAction(user: any, pharmacy: any, type: string, p: an
     case "markAlertRead":
       await insert("notification_reads", { id: uid(), user_id: user.id, alert_key: String(p.key) }).catch(() => {});
       return { ok: true };
+    case "saveMemberData": {
+      needManager();
+      const target = (await select("users", { id: p.userId }))[0];
+      if (!target || target.pharmacy_id !== pharmacy.id) err("العضو ده مش موجود في صيدليتك");
+      const num = (v: any, label: string, min: number, max: number) => {
+        if (v === "" || v == null) return 0;
+        const n = Number(v);
+        if (!Number.isFinite(n) || n < min || n > max) err(`${label} لازم تكون رقم من ${min} إلى ${max}`);
+        return n;
+      };
+      // التحقق من كل الحقول قبل أي حفظ، عشان ما يتحفظش جزء ويفشل جزء
+      const profit_percent = num(p.percent, "نسبة ربح المبيعات ٪", 0, 100);
+      const salary = num(p.salary, "الراتب الشهري", 0, 100000000);
+      const shift_hours = num(p.shift_hours, "ساعات الشيفت", 0, 24);
+      const work_days = num(p.work_days, "أيام العمل/شهر", 0, 31);
+      const hasDaily = p.dailyAmount !== "" && p.dailyAmount != null;
+      const dailyAmount = hasDaily ? num(p.dailyAmount, "مبيعات اليومية", 0, 100000000) : null;
+      const day = p.day || dayIn(TZ[pharmacy.country]);
+      if (hasDaily) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day));
+        const dt = m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
+        if (!dt || dt.getUTCFullYear() !== +m![1] || dt.getUTCMonth() !== +m![2] - 1 || dt.getUTCDate() !== +m![3])
+          err("تاريخ مبيعات اليومية مش صحيح");
+      }
+      await update("users", target.id, { profit_percent, salary, shift_hours, work_days });
+      if (hasDaily) {
+        try {
+          const existing = (await select("daily_sales", { user_id: target.id, day }))[0];
+          if (existing) await update("daily_sales", existing.id, { amount: dailyAmount, note: p.note || existing.note || "" });
+          else await insert("daily_sales", { pharmacy_id: pharmacy.id, user_id: target.id, day, amount: dailyAmount, note: p.note || "" });
+        } catch (e: any) {
+          err(`اتحفظت بيانات ${target.name}، لكن مبيعات اليومية ما اتحفظتش: ${e?.message || "حصل خطأ"} — جرّب حفظ البيانات تاني`);
+        }
+      }
+      return { ok: true, percent: profit_percent, dailySaved: hasDaily };
+    }
     case "setProfitPercent": {
       needManager();
       const v = Math.min(100, Math.max(0, Number(p.percent || 0)));

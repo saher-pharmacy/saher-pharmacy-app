@@ -489,8 +489,37 @@ function Payroll({ st, cur, manager }: Any) {
 function Team({ st, act, say, cur }: Any) {
   const [edits, setEdits] = useState<Any>({});
   const [daily, setDaily] = useState<Any>({});
+  const [saving, setSaving] = useState<Any>({});
   const val = (u: Any, k: string) => edits[u.id + k] ?? u[k] ?? "";
   const setE = (u: Any, k: string, v: string) => setEdits({ ...edits, [u.id + k]: v });
+  const saveMember = async (u: Any) => {
+    const d = daily[u.id] || {};
+    const checks: [any, string, number, number][] = [
+      [val(u, "profit_percent"), "نسبة ربح المبيعات ٪", 0, 100],
+      [val(u, "salary"), "الراتب الشهري", 0, 100000000],
+      [val(u, "shift_hours"), "ساعات الشيفت", 0, 24],
+      [val(u, "work_days"), "أيام العمل/شهر", 0, 31],
+    ];
+    if (d.amount !== "" && d.amount != null) checks.push([d.amount, "مبيعات اليومية", 0, 100000000]);
+    for (const [v, label, min, max] of checks) {
+      if (v === "" || v == null) continue;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < min || n > max) { say(`${label} لازم تكون رقم من ${min} إلى ${max}`); return; }
+    }
+    if (d.amount !== "" && d.amount != null && !(d.day || todayLocal())) { say("اختار يوم مبيعات اليومية"); return; }
+    setSaving({ ...saving, [u.id]: true });
+    try {
+      const r = await act("saveMemberData", {
+        userId: u.id, percent: val(u, "profit_percent"), salary: val(u, "salary"),
+        shift_hours: val(u, "shift_hours"), work_days: val(u, "work_days"),
+        dailyAmount: d.amount ?? "", day: d.day || todayLocal(),
+      });
+      if (r) {
+        setDaily({ ...daily, [u.id]: { ...d, amount: "" } });
+        say(`اتحفظت بيانات ${u.name} ✅`);
+      }
+    } finally { setSaving((s: Any) => ({ ...s, [u.id]: false })); }
+  };
   const todayAtt = (id: string) => st.attendance.find((a: Any) => a.user_id === id && a.day === todayLocal());
   return (<>
     <div className="card" style={{ background: "#0e7a5f", color: "#fff" }}>
@@ -512,21 +541,19 @@ function Team({ st, act, say, cur }: Any) {
           {u.id !== st.me.id && <button className={"btn " + (u.disabled ? "ghost" : "danger")} onClick={() => act("setDisabled", { userId: u.id, disabled: !u.disabled })}>{u.disabled ? "تفعيل الحساب" : "إيقاف الحساب"}</button>}
         </div>
         <div className="row" style={{ alignItems: "end" }}>
-          <div><label>نسبة ربح المبيعات ٪</label><input className="inp" style={{ width: 110 }} type="number" value={val(u, "profit_percent")} onChange={(e) => setE(u, "profit_percent", e.target.value)} /></div>
-          <button className="btn ghost" onClick={async () => { const r = await act("setProfitPercent", { userId: u.id, percent: val(u, "profit_percent") }); if (r) say(`اتحفظت نسبة ${u.name}: ${fmt(r.percent)}٪`); }}>حفظ النسبة</button>
+          <div><label>الراتب الشهري ({cur})</label><input className="inp" style={{ width: 130 }} type="number" min="0" placeholder="مثال: 5000" value={val(u, "salary")} onChange={(e) => setE(u, "salary", e.target.value)} /></div>
+          <div><label>نسبة ربح المبيعات ٪</label><input className="inp" style={{ width: 110 }} type="number" min="0" max="100" value={val(u, "profit_percent")} onChange={(e) => setE(u, "profit_percent", e.target.value)} /></div>
         </div>
         <div className="row" style={{ alignItems: "end" }}>
-          <div><label>الراتب الشهري ({cur})</label><input className="inp" style={{ width: 130 }} type="number" placeholder="مثال: 5000" value={val(u, "salary")} onChange={(e) => setE(u, "salary", e.target.value)} /></div>
-          <div><label>ساعات الشيفت</label><input className="inp" style={{ width: 100 }} type="number" placeholder="مثال: 12" value={val(u, "shift_hours")} onChange={(e) => setE(u, "shift_hours", e.target.value)} />
+          <div><label>عدد ساعات الشيفت</label><input className="inp" style={{ width: 100 }} type="number" min="0" max="24" placeholder="مثال: 12" value={val(u, "shift_hours")} onChange={(e) => setE(u, "shift_hours", e.target.value)} />
             <div className="row" style={{ marginTop: 4 }}>{[8, 10, 12].map((h) => <button key={h} className="tab" onClick={() => setE(u, "shift_hours", String(h))}>{h}</button>)}</div></div>
-          <div><label>أيام العمل/شهر</label><input className="inp" style={{ width: 100 }} type="number" placeholder="مثال: 26" value={val(u, "work_days")} onChange={(e) => setE(u, "work_days", e.target.value)} /></div>
-          <button className="btn ghost" onClick={async () => { if (await act("setSalary", { userId: u.id, salary: val(u, "salary"), shift_hours: val(u, "shift_hours"), work_days: val(u, "work_days") })) say(`اتحفظ راتب ${u.name} ✅`); }}>حفظ الراتب</button>
+          <div><label>أيام العمل/شهر</label><input className="inp" style={{ width: 100 }} type="number" min="0" max="31" placeholder="مثال: 26" value={val(u, "work_days")} onChange={(e) => setE(u, "work_days", e.target.value)} /></div>
         </div>
         <div className="row" style={{ alignItems: "end" }}>
-          <div><label>مبيعات اليومية ({cur})</label><input className="inp" style={{ width: 140 }} type="number" value={d.amount || ""} onChange={(e) => setDaily({ ...daily, [u.id]: { ...d, amount: e.target.value } })} /></div>
+          <div><label>مبيعات اليومية ({cur})</label><input className="inp" style={{ width: 140 }} type="number" min="0" value={d.amount || ""} onChange={(e) => setDaily({ ...daily, [u.id]: { ...d, amount: e.target.value } })} /></div>
           <div><label>اليوم</label><input className="inp" type="date" value={d.day || todayLocal()} onChange={(e) => setDaily({ ...daily, [u.id]: { ...d, day: e.target.value } })} /></div>
-          <button className="btn ghost" onClick={async () => { if (await act("setDailySales", { userId: u.id, amount: d.amount, day: d.day || todayLocal() })) say(`اتحفظت مبيعات ${u.name} واتجمعت للشهر ✅`); }}>حفظ المبيعات</button>
         </div>
+        <button className="btn" style={{ width: "100%", marginTop: 14 }} disabled={!!saving[u.id]} onClick={() => saveMember(u)}>{saving[u.id] ? "بيحفظ…" : "حفظ البيانات"}</button>
       </div>); })}
   </>);
 }

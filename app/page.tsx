@@ -21,25 +21,20 @@ function WhatsAppIcon({ size = 22 }: { size?: number }) {
   </svg>);
 }
 function ContactFooter() {
+  const [open, setOpen] = useState(false);
   return (<footer style={{ textAlign: "center", margin: "26px 0 10px", paddingTop: 16, borderTop: "1px solid rgba(14,122,95,.18)" }}>
     <div className="muted" style={{ marginBottom: 10 }}>عندك استفسار عن التطبيق؟ كلّمنا</div>
-    <div className="row" style={{ justifyContent: "center" }}>
-      <a className="btn" href={WHATSAPP_URL} target="_blank" rel="noreferrer"
-        style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 9, background: "#128C4B" }}
-        aria-label="تواصل معانا">
-        <span style={{ background: "#fff", borderRadius: "50%", width: 30, height: 30, display: "grid", placeItems: "center" }}><WhatsAppIcon size={24} /></span>
-        تواصل معانا
-      </a>
-      <a className="btn" href={WHATSAPP_URL_EG} target="_blank" rel="noreferrer"
-        style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 9, background: "#128C4B" }}
-        aria-label="تواصل معانا واتساب مصر">
-        <span style={{ background: "#fff", borderRadius: "50%", width: 30, height: 30, display: "grid", placeItems: "center" }}><WhatsAppIcon size={24} /></span>
-        تواصل معانا
-      </a>
-      <a className="btn ghost" href={"tel:" + OWNER_PHONE}
-        style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 7 }}
-        aria-label="اتصال بصاحب التطبيق">📞 تواصل معانا</a>
-    </div>
+    <button className="btn" onClick={() => setOpen(!open)}
+      style={{ display: "inline-flex", alignItems: "center", gap: 9, background: "#128C4B" }}
+      aria-label="تواصل معانا">
+      <span style={{ background: "#fff", borderRadius: "50%", width: 30, height: 30, display: "grid", placeItems: "center" }}><WhatsAppIcon size={24} /></span>
+      تواصل معانا
+    </button>
+    {open && <div className="row" style={{ justifyContent: "center", marginTop: 10 }}>
+      <a className="btn" href={WHATSAPP_URL} target="_blank" rel="noreferrer" style={{ textDecoration: "none", background: "#128C4B" }}>واتساب السعودية</a>
+      <a className="btn" href={WHATSAPP_URL_EG} target="_blank" rel="noreferrer" style={{ textDecoration: "none", background: "#128C4B" }}>واتساب مصر</a>
+      <a className="btn ghost" href={"tel:" + OWNER_PHONE} style={{ textDecoration: "none" }}>📞 اتصال</a>
+    </div>}
   </footer>);
 }
 function Counter({ from, to }: { from: string; to?: string | null }) {

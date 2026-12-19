@@ -575,7 +575,7 @@ function Team({ st, act, say, cur }: Any) {
           <span className="grow" />
           {u.id !== st.me.id && <button className="btn danger" onClick={() => confirm(`حذف حساب ${u.name} نهائيًا؟`) && act("deleteMember", { userId: u.id })}>حذف الحساب</button>}
         </div>
-        <button className="btn ghost" style={{ borderRadius: 14, marginTop: 10 }} onClick={() => setJobOpen({ ...jobOpen, [u.id]: !jobOpen[u.id] })}>💼 الوظيفة {jobOpen[u.id] ? "▲" : "▼"}</button>
+        <button className="btn ghost" style={{ borderRadius: 14, marginTop: 10, width: "100%" }} onClick={() => setJobOpen({ ...jobOpen, [u.id]: !jobOpen[u.id] })}>💼 الوظيفة {jobOpen[u.id] ? "▲" : "▼"}</button>
         {jobOpen[u.id] && <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginTop: 8 }}>
           {["مدير", "دكتور", "محاسب", "مساعد صيدلي", "كاشير", "مندوب"].map((title) =>
             <button key={title} className={"tab" + ((u.job_title || (u.role === "manager" ? "مدير" : "دكتور")) === title ? " on" : "")}

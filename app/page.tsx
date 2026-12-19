@@ -13,6 +13,7 @@ function Logo() {
 }
 const OWNER_PHONE = "+966575567087";
 const WHATSAPP_URL = "https://wa.me/966575567087?text=" + encodeURIComponent("أهلًا، عاوز أستفسر عن تطبيق ساهر صيدليتي");
+const WHATSAPP_URL_EG = "https://wa.me/201016356801?text=" + encodeURIComponent("أهلًا، عاوز أستفسر عن تطبيق ساهر صيدليتي");
 function WhatsAppIcon({ size = 22 }: { size?: number }) {
   return (<svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" focusable="false">
     <path fill="#25D366" d="M16 2.7C8.7 2.7 2.8 8.6 2.8 15.9c0 2.3.6 4.6 1.8 6.6L2.7 29.3l7-1.8c1.9 1 4 1.6 6.3 1.6 7.3 0 13.2-5.9 13.2-13.2S23.3 2.7 16 2.7Z" />
@@ -26,6 +27,12 @@ function ContactFooter() {
       <a className="btn" href={WHATSAPP_URL} target="_blank" rel="noreferrer"
         style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 9, background: "#128C4B" }}
         aria-label="تواصل معانا">
+        <span style={{ background: "#fff", borderRadius: "50%", width: 30, height: 30, display: "grid", placeItems: "center" }}><WhatsAppIcon size={24} /></span>
+        تواصل معانا
+      </a>
+      <a className="btn" href={WHATSAPP_URL_EG} target="_blank" rel="noreferrer"
+        style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 9, background: "#128C4B" }}
+        aria-label="تواصل معانا واتساب مصر">
         <span style={{ background: "#fff", borderRadius: "50%", width: 30, height: 30, display: "grid", placeItems: "center" }}><WhatsAppIcon size={24} /></span>
         تواصل معانا
       </a>

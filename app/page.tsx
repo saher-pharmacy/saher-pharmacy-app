@@ -31,7 +31,7 @@ function ContactFooter() {
       </a>
       <a className="btn ghost" href={"tel:" + OWNER_PHONE}
         style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 7 }}
-        aria-label="اتصال بصاحب التطبيق">📞 اتصال <span dir="ltr">{OWNER_PHONE}</span></a>
+        aria-label="اتصال بصاحب التطبيق">📞 تواصل معانا اتصال</a>
     </div>
   </footer>);
 }

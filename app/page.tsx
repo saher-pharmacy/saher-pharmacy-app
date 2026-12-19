@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { shiftReportText, teamReportText } from "@/lib/report";
+import { shiftReportText, teamReportText, closeMsForDay, pharmacyHours } from "@/lib/report";
 
 type Any = Record<string, any>;
 const CUR: Any = { eg: "جنيه", sa: "ريال" };
@@ -39,16 +39,22 @@ function ContactFooter() {
 }
 const hms = (secs: number) => [Math.floor(secs / 3600), Math.floor(secs % 3600 / 60), secs % 60]
   .map((n) => String(n).padStart(2, "0")).join(":");
-function Counter({ from, to, shiftHours }: { from: string; to?: string | null; shiftHours?: number }) {
+function Counter({ from, to, shiftHours, closeAt }: { from: string; to?: string | null; shiftHours?: number; closeAt?: number }) {
   const [, setTick] = useState(0);
-  useEffect(() => { if (to) return; const i = setInterval(() => setTick((t) => t + 1), 1000); return () => clearInterval(i); }, [to]);
-  const secs = Math.max(0, Math.floor(((to ? new Date(to).getTime() : Date.now()) - new Date(from).getTime()) / 1000));
+  const endMs = Math.min(to ? new Date(to).getTime() : Date.now(), closeAt || Infinity);
+  const stopped = !!to || endMs < Date.now() || (closeAt ? Date.now() >= closeAt : false);
+  useEffect(() => { if (stopped) return; const i = setInterval(() => setTick((t) => t + 1), 1000); return () => clearInterval(i); }, [stopped]);
+  // المؤقت يقف تلقائيًا عند قفل الصيدلية (افتراضي 12 بالليل) حتى لو مافيش انصراف،
+  // والأوفر تايم ما يعدّش بعد القفل.
+  const secs = Math.max(0, Math.floor((endMs - new Date(from).getTime()) / 1000));
+  const closed = !!closeAt && !to && Date.now() >= closeAt;
   // أول ما ساعات الشيفت تخلص، العداد الأساسي يقف عند نهاية الشيفت ويبدأ أوفر تايم من الصفر
   const shiftSecs = Number(shiftHours) > 0 ? Math.round(Number(shiftHours) * 3600) : 0;
   const overtime = shiftSecs && secs > shiftSecs ? secs - shiftSecs : 0;
   return (<>
-    <span className={"counter" + (to ? " done" : "")}>⏱ {hms(overtime ? shiftSecs : secs)}</span>
+    <span className={"counter" + (stopped ? " done" : "")}>⏱ {hms(overtime ? shiftSecs : secs)}</span>
     {overtime > 0 && <span className="counter overtime">أوفر تايم {hms(overtime)}</span>}
+    {closed && <span className="badge warn">قفلت الصيدلية</span>}
   </>);
 }
 function downloadCSV(name: string, rows: any[][]) {
@@ -652,8 +658,8 @@ function Attendance({ st, manager, cur, say }: Any) {
   return (<>
     <div className="card"><h3>حضوري النهاردة</h3>
       {today ? <div className="row"><span>{st.me.name}</span><span className="muted">حضور {new Date(today.check_in).toLocaleTimeString("ar-EG")}</span>
-        <Counter from={today.check_in} to={today.check_out} shiftHours={st.me.shift_hours} />
-        <span className="muted">{today.check_out ? "انصراف " + new Date(today.check_out).toLocaleTimeString("ar-EG") : "لسه حاضر"}</span></div>
+        <Counter from={today.check_in} to={today.check_out} shiftHours={st.me.shift_hours} closeAt={closeMsForDay(today.day, st.pharmacy)} />
+        <span className="muted">{today.check_out ? "انصراف " + new Date(today.check_out).toLocaleTimeString("ar-EG") : Date.now() >= closeMsForDay(today.day, st.pharmacy) ? "وقف عند القفل" : "لسه حاضر"}</span></div>
         : <p className="muted">لسه ما اتسجلش حضور النهاردة.</p>}
       <ShiftReportButton st={st} u={st.me} cur={cur} say={say} />
     </div>
@@ -662,8 +668,8 @@ function Attendance({ st, manager, cur, say }: Any) {
       {st.attendance.map((a: Any) => <div key={a.id} className="row" style={{ padding: "8px 0", borderBottom: "1px solid #e2eee6" }}>
         <b>{nameOf(a.user_id)}</b><span className="muted">{a.day}</span>
         <span className="muted">حضور {new Date(a.check_in).toLocaleTimeString("ar-EG")}</span>
-        <Counter from={a.check_in} to={a.check_out} shiftHours={shiftOf(a.user_id)} />
-        <span className="muted">{a.check_out ? "انصراف " + new Date(a.check_out).toLocaleTimeString("ar-EG") : "لسه حاضر"}</span>
+        <Counter from={a.check_in} to={a.check_out} shiftHours={shiftOf(a.user_id)} closeAt={closeMsForDay(a.day, st.pharmacy)} />
+        <span className="muted">{a.check_out ? "انصراف " + new Date(a.check_out).toLocaleTimeString("ar-EG") : Date.now() >= closeMsForDay(a.day, st.pharmacy) ? "وقف عند القفل" : "لسه حاضر"}</span>
       </div>)}
     </div></>);
 }
@@ -715,12 +721,17 @@ function Profits({ st, cur, manager }: Any) {
 function payrollRows(st: Any, month: string) {
   return st.team.map((u: Any) => {
     const att = st.attendance.filter((a: Any) => a.user_id === u.id && String(a.day).slice(0, 7) === month);
-    // سقف ساعات اليوم في حساب الفلوس: ساعات الشيفت لو متسجلة وإلا 12 ساعة،
-    // حتى لا يتضخم الراتب من سجل حضور مفتوح من أيام فاتت من غير انصراف.
-    // (العداد الحي للعرض يفضل زي ما هو؛ السقف على حساب الراتب بس.)
+    // سقف ساعات اليوم المفتوح (من غير انصراف) في حساب الفلوس: الأبكر من
+    // ساعات الشيفت (أو 12 لو مش متسجلة) ووقت قفل الصيدلية في يوم الحضور،
+    // فاللي نسي الانصراف ما يتحسبلوش بعد القفل. اليوم المقفول بانصراف فعلي
+    // يفضل زي ما هو (أوفر تايم حقيقي يتحسب، بسقف 24 ساعة).
     const cap = Number(u.shift_hours) > 0 ? Number(u.shift_hours) : 12;
-    const dayHours = (a: Any) => Math.min(a.check_out ? 24 : cap, Math.max(0, ((a.check_out ? new Date(a.check_out).getTime() : Date.now()) - new Date(a.check_in).getTime()) / 36e5));
-    const cappedDays = att.filter((a: Any) => !a.check_out && (Date.now() - new Date(a.check_in).getTime()) / 36e5 > cap).length;
+    const openEnd = (a: Any) => Math.min(Date.now(), closeMsForDay(a.day, st.pharmacy));
+    const dayHours = (a: Any) => a.check_out
+      ? Math.min(24, Math.max(0, (new Date(a.check_out).getTime() - new Date(a.check_in).getTime()) / 36e5))
+      : Math.min(cap, Math.max(0, (openEnd(a) - new Date(a.check_in).getTime()) / 36e5));
+    const cappedDays = att.filter((a: Any) => !a.check_out &&
+      ((Date.now() - new Date(a.check_in).getTime()) / 36e5 > cap || Date.now() > closeMsForDay(a.day, st.pharmacy))).length;
     const hours = att.reduce((s: number, a: Any) => s + dayHours(a), 0);
     const overtime = att.reduce((s: number, a: Any) => s + Math.max(0, dayHours(a) - Number(u.shift_hours || 0)), 0);
     const hourly = u.salary && u.shift_hours && u.work_days ? Number(u.salary) / (Number(u.shift_hours) * Number(u.work_days)) : 0;
@@ -743,7 +754,7 @@ function Payroll({ st, cur, manager }: Any) {
       <div className="muted">الراتب {fmt(r.u.salary)} {cur} · شيفت {fmt(r.u.shift_hours)} ساعة · {fmt(r.u.work_days)} يوم عمل · سعر الساعة {fmt(r.hourly)} {cur}</div>
       <div className="muted">حضر {r.days} يوم · {fmt(r.hours)} ساعة (إضافي {fmt(r.overtime)}) · مستحق راتب {fmt(r.earned)} {cur} · نصيب ربح أصناف {fmt(r.share)} {cur} · نصيب ربح مبيعات يدوية {fmt(r.manualShare)} {cur}</div>
       <div className="muted">مبيعات يدوية الشهر: {fmt(r.manualTotal)} {cur}{r.manual.length ? ` · متوسط اليوم ${fmt(r.manualTotal / r.manual.length)} ${cur}` : ""}</div>
-      {r.cappedDays > 0 && <div className="muted">⚠️ {r.cappedDays} يوم اتحسب بسقف {fmt(r.cap)} ساعة (حضور أطول من الشيفت أو من غير انصراف).</div>}
+      {r.cappedDays > 0 && <div className="muted">⚠️ {r.cappedDays} يوم من غير انصراف اتحسب لحد الأبكر من سقف {fmt(r.cap)} ساعة وقفل الصيدلية ({pharmacyHours(st.pharmacy).close_time}).</div>}
       {r.manual.map((d: Any) => <div key={d.id} className="muted">• {d.day}: مبيعات {fmt(d.amount)} {cur} · نسبة {fmt(d.percent)}٪ · نصيب ربح {fmt(d.share)} {cur} {d.note}</div>)}
     </div>)}
   </div>);
@@ -804,7 +815,7 @@ function Team({ st, act, say, cur }: Any) {
       <div className="card" key={u.id}>
         <div className="row"><b>{u.name}</b><span className="badge">{u.job_title || (u.role === "manager" ? "مدير" : "دكتور")}</span>
           <span className="muted">{u.mobile}</span>
-          {att ? <><span className="muted">حضر {new Date(att.check_in).toLocaleTimeString("ar-EG")}</span><Counter from={att.check_in} to={att.check_out} shiftHours={u.shift_hours} /></> : <span className="muted">لسه ما حضرش النهاردة</span>}
+          {att ? <><span className="muted">حضر {new Date(att.check_in).toLocaleTimeString("ar-EG")}</span><Counter from={att.check_in} to={att.check_out} shiftHours={u.shift_hours} closeAt={closeMsForDay(att.day, st.pharmacy)} /></> : <span className="muted">لسه ما حضرش النهاردة</span>}
           <span className="grow" />
           {u.id !== st.me.id && <button className="btn danger" onClick={() => confirm(`حذف حساب ${u.name} نهائيًا؟`) && act("deleteMember", { userId: u.id })}>حذف الحساب</button>}
         </div>
@@ -837,8 +848,24 @@ function Team({ st, act, say, cur }: Any) {
 
 function Settings({ st, act, say, manager }: Any) {
   const [pw, setPw] = useState<Any>({});
+  const hours = pharmacyHours(st.pharmacy);
+  const [openTime, setOpenTime] = useState(hours.open_time);
+  const [closeTime, setCloseTime] = useState(hours.close_time);
+  useEffect(() => { setOpenTime(hours.open_time); setCloseTime(hours.close_time); }, [hours.open_time, hours.close_time]);
   return (<div className="card"><h3>الإعدادات</h3>
     <p className="muted">{st.pharmacy.name} · {st.pharmacy.country === "eg" ? "مصر — جنيه — توقيت القاهرة" : "السعودية — ريال — توقيت الرياض"}</p>
+    <h4>🕐 مواعيد الصيدلية</h4>
+    {manager ? <>
+      <div className="row" style={{ alignItems: "end" }}>
+        <div className="grow"><label>وقت الفتح</label><input className="inp" type="time" value={openTime} onChange={(e) => setOpenTime(e.target.value)} /></div>
+        <div className="grow"><label>وقت القفل</label><input className="inp" type="time" value={closeTime} onChange={(e) => setCloseTime(e.target.value)} /></div>
+      </div>
+      <button className="btn" style={{ marginTop: 10, width: "100%" }} onClick={async () => {
+        if (await act("setPharmacyHours", { open_time: openTime, close_time: closeTime }))
+          say(`اتحفظت المواعيد ✅ الفتح ${openTime} والقفل ${closeTime} — المؤقت هيقف عند القفل`);
+      }}>حفظ المواعيد</button>
+    </> : <p className="muted">الفتح {hours.open_time} · القفل {hours.close_time}</p>}
+    <p className="muted">المؤقت بيقف تلقائيًا عند وقت القفل حتى لو الموظف ما عملش انصراف. القفل 00:00 يعني 12 بالليل.</p>
     <h4>تغيير كلمة المرور</h4>
     <label>الحالية</label><input className="inp" type="password" value={pw.current || ""} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
     <label>الجديدة (8 حروف على الأقل)</label><input className="inp" type="password" value={pw.next || ""} onChange={(e) => setPw({ ...pw, next: e.target.value })} />

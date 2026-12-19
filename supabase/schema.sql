@@ -7,10 +7,16 @@ create table if not exists pharmacies (
   name text not null,
   country text not null check (country in ('eg','sa')),
   invite_code text not null unique,
+  open_time text not null default '09:00',
+  close_time text not null default '00:00',
   trial_started_at timestamptz not null default now(),
   subscription_active boolean not null default false,
   created_at timestamptz not null default now()
 );
+
+-- مواعيد الصيدلية لقواعد موجودة أصلًا (قفل 00:00 = 12 بالليل، المؤقت يقف عنده)
+alter table pharmacies add column if not exists open_time text not null default '09:00';
+alter table pharmacies add column if not exists close_time text not null default '00:00';
 
 create table if not exists users (
   id uuid primary key default gen_random_uuid(),

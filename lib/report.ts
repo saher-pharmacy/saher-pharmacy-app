@@ -28,15 +28,42 @@ function endOfDayMs(day: string, tz: string) {
   return guess - tzOffsetMs(new Date(guess), tz);
 }
 
+// مواعيد الصيدلية: الفتح 09:00 والقفل 00:00 (نص الليل) افتراضيًا،
+// ولو الأعمدة لسه مش موجودة في قاعدة الإنتاج بنرجع للافتراضي من غير ما نكسر.
+export const validTime = (v: any) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || ""));
+export function pharmacyHours(pharmacy: Any) {
+  return {
+    open_time: validTime(pharmacy?.open_time) ? String(pharmacy.open_time) : "09:00",
+    close_time: validTime(pharmacy?.close_time) ? String(pharmacy.close_time) : "00:00",
+  };
+}
+const minsOf = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+// لحظة قفل الصيدلية ليوم حضور معين بتوقيت الصيدلية:
+// قفل 00:00 يعني نص ليل نهاية اليوم، وقفل قبل وقت الفتح (مثلًا 02:00 وفتح 09:00)
+// يعني بعد نص الليل من اليوم اللي بعده، وغير كده القفل في نفس اليوم.
+export function closeMsForDay(day: string, pharmacy: Any) {
+  const tz = tzOf(pharmacy);
+  const { open_time, close_time } = pharmacyHours(pharmacy);
+  const [y, m, d] = String(day).split("-").map(Number);
+  if (!y || !m || !d) return endOfDayMs(dayInTz(new Date(), tz), tz);
+  const closeMins = minsOf(close_time);
+  const extraDay = closeMins === 0 || closeMins < minsOf(open_time) ? 1 : 0;
+  const guess = Date.UTC(y, m - 1, d + extraDay, Math.floor(closeMins / 60), closeMins % 60);
+  const ms = guess - tzOffsetMs(new Date(guess), tz);
+  return guess - tzOffsetMs(new Date(ms), tz); // مرور تاني عشان تغيير التوقيت الصيفي
+}
+
 export function employeeDayStats(st: Any, u: Any, day?: string) {
   const tz = tzOf(st.pharmacy);
   const today = day || dayInTz(new Date(), tz);
   const att = st.attendance.find((a: Any) => a.user_id === u.id && a.day === today);
-  // من غير انصراف: لحد دلوقتي لو اليوم هو النهاردة، وإلا لحد قفل اليوم (نص الليل)
-  // عشان تقرير امبارح ما يزوّدش ساعات بعد القفل.
+  // المؤقت يقف عند قفل الصيدلية (افتراضي 12 بالليل) حتى لو مافيش انصراف،
+  // فالساعات ما تعدّش بعد القفل لا في التقرير ولا في العداد.
+  const closeMs = closeMsForDay(today, st.pharmacy);
   const attEnd = att?.check_out
     ? new Date(att.check_out).getTime()
-    : Math.min(Date.now(), endOfDayMs(today, tz));
+    : Math.min(Date.now(), closeMs);
+  const closedByPharmacy = !!att && !att.check_out && Date.now() >= closeMs;
   const hours = att ? Math.max(0, (attEnd - new Date(att.check_in).getTime()) / 36e5) : 0;
   const daily = st.dailySales.filter((d: Any) => d.user_id === u.id && d.day === today);
   const itemSales = st.sales.filter((s: Any) => s.user_id === u.id && dayInTz(s.created_at, tz) === today);
@@ -56,7 +83,7 @@ export function employeeDayStats(st: Any, u: Any, day?: string) {
     byItem.set(key, line);
   }
   const itemLines = [...byItem.values()].filter((l) => l.qty > 0);
-  return { tz, today, att, hours, dailyTotal, itemsQty, itemsValue, share, itemLines };
+  return { tz, today, att, hours, dailyTotal, itemsQty, itemsValue, share, itemLines, closeMs, closedByPharmacy };
 }
 
 export function itemDetailLines(itemLines: Any[], cur: string) {
@@ -106,7 +133,7 @@ export function teamReportText(st: Any, cur: string, day?: string) {
     ...rows.flatMap((r: Any) => [
       `👤 ${r.u.name} (${titleOf(r.u)})`,
       r.att
-        ? `الحضور: ${time(r.att.check_in, r.tz)} · الانصراف: ${r.att.check_out ? time(r.att.check_out, r.tz) : "لسه موجود"} · ساعات الشغل: ${fmt(r.hours)} ساعة`
+        ? `الحضور: ${time(r.att.check_in, r.tz)} · الانصراف: ${r.att.check_out ? time(r.att.check_out, r.tz) : r.closedByPharmacy ? "قفلت الصيدلية (من غير انصراف)" : "لسه موجود"} · ساعات الشغل: ${fmt(r.hours)} ساعة`
         : "الحضور: ما حضرش النهاردة",
       `مبيعاته: ${fmt(r.dailyTotal + r.itemsValue)} ${cur}`,
       "",

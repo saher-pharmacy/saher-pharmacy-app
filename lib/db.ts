@@ -40,7 +40,11 @@ export async function insert(table: string, row: Row): Promise<Row> {
   if (NO_ID.has(table)) delete full.id;
   if (!NO_CREATED.has(table) && !full.created_at) full.created_at = nowISO();
   if (NO_CREATED.has(table)) delete full.created_at;
-  if (!sb) { (mem[table] ??= []).push(full); return full; }
+  if (!sb) {
+    // مواعيد الصيدلية الافتراضية في وضع الذاكرة زي قيم الأعمدة في المخطط
+    if (table === "pharmacies") { full.open_time ??= "09:00"; full.close_time ??= "00:00"; }
+    (mem[table] ??= []).push(full); return full;
+  }
   const { data, error } = await sb.from(table).insert(full).select().single();
   if (error) throw new Error(error.message);
   return data;

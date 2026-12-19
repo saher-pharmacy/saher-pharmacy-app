@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { select, insert, update, remove, removeWhere, uid, nowISO } from "./db";
+import { pharmacyHours, validTime } from "./report";
 
 export const TZ: Record<string, string> = { eg: "Africa/Cairo", sa: "Asia/Riyadh" };
 export const dayIn = (tz: string, d = new Date()) =>
@@ -87,7 +88,8 @@ export async function stateFor(user: any, pharmacy: any) {
   const sortDesc = (a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at));
   return {
     me: pubUser(user),
-    pharmacy: { id: pharmacy.id, name: pharmacy.name, country: pharmacy.country, invite_code: manager ? pharmacy.invite_code : null },
+    // مواعيد الصيدلية بقيم افتراضية (فتح 09:00 وقفل 00:00) لو الأعمدة لسه مش موجودة
+    pharmacy: { id: pharmacy.id, name: pharmacy.name, country: pharmacy.country, invite_code: manager ? pharmacy.invite_code : null, ...pharmacyHours(pharmacy) },
     trial: trialInfo(pharmacy),
     serverNow: nowISO(),
     products: products.map((p: any) => ({ ...p, wholesale: manager ? p.wholesale : null })),
@@ -306,6 +308,21 @@ export async function handleAction(user: any, pharmacy: any, type: string, p: an
       await remove("users", p.userId);
       return { ok: true };
     }
+    case "setPharmacyHours": {
+      needManager();
+      const open_time = String(p.open_time || ""), close_time = String(p.close_time || "");
+      if (!validTime(open_time) || !validTime(close_time))
+        err("اكتب مواعيد صح بصيغة ساعة:دقيقة — مثلًا الفتح 09:00 والقفل 00:00");
+      try {
+        await update("pharmacies", pharmacy.id, { open_time, close_time });
+      } catch (e: any) {
+        // الأعمدة لسه مش مضافة في قاعدة الإنتاج: رسالة واضحة بدل خطأ قاعدة بيانات خام
+        if (/open_time|close_time|schema cache|column/i.test(String(e?.message || "")))
+          err("مواعيد الصيدلية لسه بتتجهز في قاعدة البيانات — جرّب تاني بعد شوية");
+        throw e;
+      }
+      return { ok: true, open_time, close_time };
+    }
     case "regenerateInvite": {
       needManager();
       const code = inviteCode();
@@ -367,7 +384,7 @@ export async function handleAction(user: any, pharmacy: any, type: string, p: an
       ]);
       const data = {
         exported_at: nowISO(),
-        pharmacy: { id: pharmacy.id, name: pharmacy.name, country: pharmacy.country },
+        pharmacy: { id: pharmacy.id, name: pharmacy.name, country: pharmacy.country, ...pharmacyHours(pharmacy) },
         team: team.map(pubUser), // من غير أي كلمات مرور
         products, movements, sales, attendance, dailySales, debts,
       };

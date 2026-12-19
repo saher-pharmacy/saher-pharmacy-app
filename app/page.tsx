@@ -52,7 +52,7 @@ export default function Page() {
   const [st, setSt] = useState<Any | null>(null);
   const [tab, setTab] = useState("products");
   const [toast, setToast] = useState("");
-  const [menu, setMenu] = useState(false);
+  const [more, setMore] = useState(false);
   const [dark, setDark] = useState(false);
   const say = (m: string) => { setToast(m); setTimeout(() => setToast(""), 4200); };
 
@@ -82,26 +82,31 @@ export default function Page() {
   const cur = CUR[st.pharmacy.country];
   const alerts = buildAlerts(st);
   const unread = alerts.filter((a) => !st.readAlerts.includes(a.key)).length;
-  const tabs = [["products", "📦 الأصناف"], ["alerts", `🔔 التنبيهات${unread ? " (" + unread + ")" : ""}`], ["reorder", "📋 إعادة الطلب"], ["movements", "🔄 الحركات"], ["attendance", "🕐 الحضور"], ["profits", "💰 الربح"], ["payroll", "🧾 الرواتب"], ...(manager ? [["team", "👥 الفريق"]] : [])];
+  const goTab = (k: string) => { setTab(k); setMore(false); window.scrollTo({ top: 0, behavior: "smooth" }); };
+  const bottomTabs = [
+    ["products", "📦", "الأصناف"],
+    ["alerts", "🔔", "التنبيهات"],
+    ["reorder", "📋", "إعادة الطلب"],
+    ["attendance", "🕐", "الحضور"],
+    manager ? ["team", "👥", "الفريق"] : ["profits", "💰", "الربح"],
+  ];
+  const moreTabs = [
+    ["movements", "🔄", "الحركات"],
+    ...(manager ? [["profits", "💰", "الربح"]] : []),
+    ["payroll", "🧾", "الرواتب"],
+    ["settings", "⚙️", "الإعدادات"],
+  ];
+  const moreActive = more || moreTabs.some(([k]) => k === tab);
 
-  return (<div className="wrap">
-    <header className="row" style={{ position: "relative" }}>
+  return (<div className="wrap app-wrap">
+    <header className="row">
       <Logo />
       <div className="grow">
         <h1 style={{ margin: 0, fontSize: 26 }}>ساهر صيدليتي</h1>
         <div className="muted">ساهر على نواقصك وصلاحيتك</div>
         <div className="muted">{st.me.name} · <span className="badge">{manager ? "مدير" : "دكتور"}</span> · {st.pharmacy.name} · {st.me.mobile}</div>
       </div>
-      <button className="btn ghost" onClick={() => setMenu(!menu)}>القائمة {unread ? `(${unread})` : ""} ☰</button>
-      {menu && <div className="menu">
-        <button onClick={() => { setTab("alerts"); setMenu(false); }}>🔔 التنبيهات {unread ? `(${unread})` : ""}</button>
-        <button onClick={() => { setTab("settings"); setMenu(false); }}>⚙️ الإعدادات</button>
-        <button onClick={() => { const d = !dark; setDark(d); localStorage.setItem("saher_dark", d ? "1" : "0"); document.body.classList.toggle("dark", d); }}>{dark ? "☀️ الوضع النهاري" : "🌙 الوضع الليلي"}</button>
-        <button style={{ color: "#a33b2e" }} onClick={logout}>🚪 تسجيل خروج (بصمة انصراف)</button>
-      </div>}
     </header>
-
-    <nav className="tabs">{tabs.map(([k, label]) => <button key={k} className={"tab" + (tab === k ? " on" : "")} onClick={() => setTab(k)}>{label}</button>)}</nav>
 
     {tab === "products" && <Products st={st} act={act} say={say} cur={cur} manager={manager} />}
     {tab === "alerts" && <Alerts st={st} alerts={alerts} act={act} say={say} />}
@@ -113,6 +118,34 @@ export default function Page() {
     {tab === "team" && manager && <Team st={st} act={act} say={say} cur={cur} />}
     {tab === "settings" && <Settings st={st} act={act} say={say} manager={manager} />}
     <ContactFooter />
+
+    {more && <div className="more-overlay" onClick={() => setMore(false)}>
+      <div className="more-sheet" role="menu" aria-label="المزيد" onClick={(e) => e.stopPropagation()}>
+        <div className="more-title">المزيد</div>
+        {moreTabs.map(([k, icon, label]) =>
+          <button key={k} role="menuitem" className={"more-item" + (tab === k ? " on" : "")} onClick={() => goTab(k)}>
+            <span className="more-icon">{icon}</span>{label}
+          </button>)}
+        <button role="menuitem" className="more-item" onClick={() => { const d = !dark; setDark(d); localStorage.setItem("saher_dark", d ? "1" : "0"); document.body.classList.toggle("dark", d); }}>
+          <span className="more-icon">{dark ? "☀️" : "🌙"}</span>{dark ? "الوضع النهاري" : "الوضع الليلي"}
+        </button>
+        <button role="menuitem" className="more-item danger" onClick={logout}>
+          <span className="more-icon">🚪</span>تسجيل خروج (بصمة انصراف)
+        </button>
+      </div>
+    </div>}
+
+    <nav className="bottom-nav" aria-label="التنقل الرئيسي">
+      {bottomTabs.map(([k, icon, label]) =>
+        <button key={k} className={"bottom-tab" + (tab === k && !more ? " on" : "")} aria-current={tab === k ? "page" : undefined} onClick={() => goTab(k)}>
+          <span className="bottom-icon">{icon}{k === "alerts" && unread > 0 && <span className="nav-badge">{unread > 99 ? "99+" : unread}</span>}</span>
+          <span className="bottom-label">{label}</span>
+        </button>)}
+      <button className={"bottom-tab" + (moreActive ? " on" : "")} aria-haspopup="menu" aria-expanded={more} onClick={() => setMore(!more)}>
+        <span className="bottom-icon">☰</span>
+        <span className="bottom-label">المزيد</span>
+      </button>
+    </nav>
     {toast && <div className="toast">{toast}</div>}
   </div>);
 }

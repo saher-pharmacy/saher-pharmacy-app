@@ -48,3 +48,5 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:8px 6px;b
 body.dark .sheet{background:#183026}
 .counter{font-family:ui-monospace,monospace;background:#d9efe2;color:#0e7a5f;border-radius:999px;padding:3px 10px;font-weight:700}
 .counter.done{background:#e6ece8;color:#5b7568}
+.counter.overtime{background:#fde8d7;color:#b45309}
+body.dark .counter.overtime{background:#4a2f16;color:#ffb26b}

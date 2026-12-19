@@ -37,12 +37,19 @@ function ContactFooter() {
     </div>}
   </footer>);
 }
-function Counter({ from, to }: { from: string; to?: string | null }) {
+const hms = (secs: number) => [Math.floor(secs / 3600), Math.floor(secs % 3600 / 60), secs % 60]
+  .map((n) => String(n).padStart(2, "0")).join(":");
+function Counter({ from, to, shiftHours }: { from: string; to?: string | null; shiftHours?: number }) {
   const [, setTick] = useState(0);
   useEffect(() => { if (to) return; const i = setInterval(() => setTick((t) => t + 1), 1000); return () => clearInterval(i); }, [to]);
   const secs = Math.max(0, Math.floor(((to ? new Date(to).getTime() : Date.now()) - new Date(from).getTime()) / 1000));
-  const h = String(Math.floor(secs / 3600)).padStart(2, "0"), m = String(Math.floor(secs % 3600 / 60)).padStart(2, "0"), s = String(secs % 60).padStart(2, "0");
-  return <span className={"counter" + (to ? " done" : "")}>⏱ {h}:{m}:{s}</span>;
+  // أول ما ساعات الشيفت تخلص، العداد الأساسي يقف عند نهاية الشيفت ويبدأ أوفر تايم من الصفر
+  const shiftSecs = Number(shiftHours) > 0 ? Math.round(Number(shiftHours) * 3600) : 0;
+  const overtime = shiftSecs && secs > shiftSecs ? secs - shiftSecs : 0;
+  return (<>
+    <span className={"counter" + (to ? " done" : "")}>⏱ {hms(overtime ? shiftSecs : secs)}</span>
+    {overtime > 0 && <span className="counter overtime">أوفر تايم {hms(overtime)}</span>}
+  </>);
 }
 function downloadCSV(name: string, rows: any[][]) {
   // منع حقن صيغ Excel: أي خلية تبدأ بـ = + - @ يتحط قبلها '
@@ -547,11 +554,12 @@ function ShiftReportButton({ st, u, cur, say }: Any) {
 
 function Attendance({ st, manager, cur, say }: Any) {
   const nameOf = (id: string) => st.team.find((u: Any) => u.id === id)?.name || (id === st.me.id ? st.me.name : "");
+  const shiftOf = (id: string) => st.team.find((u: Any) => u.id === id)?.shift_hours ?? (id === st.me.id ? st.me.shift_hours : 0);
   const today = st.attendance.find((a: Any) => a.user_id === st.me.id && a.day === todayLocal());
   return (<>
     <div className="card"><h3>حضوري النهاردة</h3>
       {today ? <div className="row"><span>{st.me.name}</span><span className="muted">حضور {new Date(today.check_in).toLocaleTimeString("ar-EG")}</span>
-        <Counter from={today.check_in} to={today.check_out} />
+        <Counter from={today.check_in} to={today.check_out} shiftHours={st.me.shift_hours} />
         <span className="muted">{today.check_out ? "انصراف " + new Date(today.check_out).toLocaleTimeString("ar-EG") : "لسه حاضر"}</span></div>
         : <p className="muted">لسه ما اتسجلش حضور النهاردة.</p>}
       <ShiftReportButton st={st} u={st.me} cur={cur} say={say} />
@@ -561,7 +569,7 @@ function Attendance({ st, manager, cur, say }: Any) {
       {st.attendance.map((a: Any) => <div key={a.id} className="row" style={{ padding: "8px 0", borderBottom: "1px solid #e2eee6" }}>
         <b>{nameOf(a.user_id)}</b><span className="muted">{a.day}</span>
         <span className="muted">حضور {new Date(a.check_in).toLocaleTimeString("ar-EG")}</span>
-        <Counter from={a.check_in} to={a.check_out} />
+        <Counter from={a.check_in} to={a.check_out} shiftHours={shiftOf(a.user_id)} />
         <span className="muted">{a.check_out ? "انصراف " + new Date(a.check_out).toLocaleTimeString("ar-EG") : "لسه حاضر"}</span>
       </div>)}
     </div></>);
@@ -703,7 +711,7 @@ function Team({ st, act, say, cur }: Any) {
       <div className="card" key={u.id}>
         <div className="row"><b>{u.name}</b><span className="badge">{u.job_title || (u.role === "manager" ? "مدير" : "دكتور")}</span>
           <span className="muted">{u.mobile}</span>
-          {att ? <><span className="muted">حضر {new Date(att.check_in).toLocaleTimeString("ar-EG")}</span><Counter from={att.check_in} to={att.check_out} /></> : <span className="muted">لسه ما حضرش النهاردة</span>}
+          {att ? <><span className="muted">حضر {new Date(att.check_in).toLocaleTimeString("ar-EG")}</span><Counter from={att.check_in} to={att.check_out} shiftHours={u.shift_hours} /></> : <span className="muted">لسه ما حضرش النهاردة</span>}
           <span className="grow" />
           {u.id !== st.me.id && <button className="btn danger" onClick={() => confirm(`حذف حساب ${u.name} نهائيًا؟`) && act("deleteMember", { userId: u.id })}>حذف الحساب</button>}
         </div>

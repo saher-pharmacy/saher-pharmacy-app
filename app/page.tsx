@@ -27,7 +27,6 @@ function ContactFooter() {
     <button className="btn" onClick={() => setOpen(!open)}
       style={{ display: "inline-flex", alignItems: "center", gap: 9, background: "#128C4B" }}
       aria-label="تواصل معانا">
-      <span style={{ background: "#fff", borderRadius: "50%", width: 30, height: 30, display: "grid", placeItems: "center" }}><WhatsAppIcon size={24} /></span>
       تواصل معانا
     </button>
     {open && <div className="row" style={{ justifyContent: "center", marginTop: 10 }}>

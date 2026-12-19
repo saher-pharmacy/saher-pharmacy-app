@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { shiftReportText, teamReportText } from "@/lib/report";
 
 type Any = Record<string, any>;
 const CUR: Any = { eg: "جنيه", sa: "ريال" };
@@ -512,86 +513,6 @@ function Movements({ st }: Any) {
     {!st.movements.length && <p className="muted">لسه مافيش حركات.</p>}</div>);
 }
 
-function employeeDayStats(st: Any, u: Any) {
-  const tz = st.pharmacy.country === "eg" ? "Africa/Cairo" : "Asia/Riyadh";
-  const dayOf = (d: any) => new Date(d).toLocaleDateString("en-CA", { timeZone: tz });
-  const today = dayOf(new Date());
-  const att = st.attendance.find((a: Any) => a.user_id === u.id && a.day === today);
-  const hours = att ? Math.max(0, ((att.check_out ? new Date(att.check_out).getTime() : Date.now()) - new Date(att.check_in).getTime()) / 36e5) : 0;
-  const daily = st.dailySales.filter((d: Any) => d.user_id === u.id && d.day === today);
-  const itemSales = st.sales.filter((s: Any) => s.user_id === u.id && dayOf(s.created_at) === today);
-  const dailyTotal = daily.reduce((s: number, d: Any) => s + Number(d.amount || 0), 0);
-  const itemsQty = itemSales.reduce((s: number, x: Any) => s + Number(x.qty || 0), 0);
-  const itemsValue = itemSales.reduce((s: number, x: Any) => s + Number(x.retail || 0) * Number(x.qty || 0), 0);
-  const share = itemSales.reduce((s: number, x: Any) => s + Number(x.share || 0), 0)
-    + daily.reduce((s: number, d: Any) => s + Number(d.share || 0), 0);
-  // تفصيل مبيعات الأصناف: سطر لكل صنف، والمرتجعات (كمية سالبة) لوحدها
-  const byItem = new Map<string, Any>();
-  for (const x of itemSales) {
-    const qty = Number(x.qty || 0);
-    const key = (qty < 0 ? "return:" : "sale:") + (x.product_name || "صنف");
-    const line = byItem.get(key) || { name: x.product_name || "صنف", qty: 0, value: 0, isReturn: qty < 0 };
-    line.qty += Math.abs(qty);
-    line.value += Number(x.retail || 0) * qty;
-    byItem.set(key, line);
-  }
-  const itemLines = [...byItem.values()].filter((l) => l.qty > 0);
-  return { tz, today, att, hours, dailyTotal, itemsQty, itemsValue, share, itemLines };
-}
-function itemDetailLines(itemLines: Any[], cur: string) {
-  if (!itemLines.length) return ["مفيش مبيعات أصناف النهاردة"];
-  return itemLines.map((l) => l.isReturn
-    ? `• مرتجع ${l.name} × ${fmt(l.qty)} = -${fmt(Math.abs(l.value))} ${cur}`
-    : `• ${l.name} × ${fmt(l.qty)} = ${fmt(l.value)} ${cur}`);
-}
-function shortagesOf(st: Any) {
-  return st.products.filter((p: Any) => Number(p.qty) <= Number(p.min_stock));
-}
-function shiftReportText(st: Any, u: Any, cur: string) {
-  const { tz, today, att, hours, dailyTotal, itemsQty, itemsValue, share, itemLines } = employeeDayStats(st, u);
-  const shortages = shortagesOf(st);
-  return [
-    "📋 تقرير نهاية الشيفت — ساهر صيدليتي",
-    `الموظف: ${u.name} (${u.job_title || (u.role === "manager" ? "مدير" : "دكتور")})`,
-    `الصيدلية: ${st.pharmacy.name}`,
-    `التاريخ: ${today}`,
-    att ? `الحضور: ${new Date(att.check_in).toLocaleTimeString("ar-EG", { timeZone: tz })} · ساعات الشيفت لحد دلوقتي: ${fmt(hours)} ساعة` : "الحضور: لسه ما اتسجلش حضور النهاردة",
-    `مبيعاتي اليومية النهاردة: ${fmt(dailyTotal)} ${cur}`,
-    `مبيعات الأصناف النهاردة: ${fmt(itemsQty)} علبة بقيمة ${fmt(itemsValue)} ${cur}`,
-    ...itemDetailLines(itemLines, cur),
-    `نصيب ربحي النهاردة: ${fmt(share)} ${cur}`,
-    shortages.length ? `النواقص اللي محتاجة طلب (${shortages.length}):` : "النواقص: مافيش نواقص تحتاج طلب ✅",
-    ...shortages.map((p: Any) => `• ${p.name} (المتوفر ${fmt(p.qty)})`),
-  ].join("\n");
-}
-function teamReportText(st: Any, cur: string) {
-  const rows = st.team.map((u: Any) => ({ u, ...employeeDayStats(st, u) }));
-  const today = rows[0]?.today || new Date().toLocaleDateString("en-CA");
-  const present = rows.filter((r: Any) => r.att).length;
-  const totalSales = rows.reduce((s: number, r: Any) => s + r.dailyTotal + r.itemsValue, 0);
-  const totalShare = rows.reduce((s: number, r: Any) => s + r.share, 0);
-  const shortages = shortagesOf(st);
-  return [
-    "📊 تقرير الفريق الكامل — ساهر صيدليتي",
-    `الصيدلية: ${st.pharmacy.name}`,
-    `التاريخ: ${today}`,
-    "",
-    ...rows.flatMap((r: Any) => [
-      `👤 ${r.u.name} (${r.u.job_title || (r.u.role === "manager" ? "مدير" : "دكتور")})`,
-      r.att ? `الحضور: ${new Date(r.att.check_in).toLocaleTimeString("ar-EG", { timeZone: r.tz })} · ساعاته لحد دلوقتي: ${fmt(r.hours)} ساعة` : "الحضور: لسه ما حضرش النهاردة",
-      `مبيعاته اليومية: ${fmt(r.dailyTotal)} ${cur} · مبيعات الأصناف: ${fmt(r.itemsQty)} علبة بقيمة ${fmt(r.itemsValue)} ${cur}`,
-      ...itemDetailLines(r.itemLines, cur),
-      `نصيب ربحه النهاردة: ${fmt(r.share)} ${cur}`,
-      "",
-    ]),
-    "— الإجماليات —",
-    `إجمالي مبيعات اليوم: ${fmt(totalSales)} ${cur}`,
-    `إجمالي نصيب الربح: ${fmt(totalShare)} ${cur}`,
-    `الحاضرين: ${present} من ${rows.length}`,
-    shortages.length ? `النواقص اللي محتاجة طلب (${shortages.length}):` : "النواقص: مافيش نواقص تحتاج طلب ✅",
-    ...shortages.map((p: Any) => `• ${p.name} (المتوفر ${fmt(p.qty)})`),
-  ].join("\n");
-}
 function TeamReportMenuItem({ st, cur, say }: Any) {
   const [fallback, setFallback] = useState("");
   const run = () => {

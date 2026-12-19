@@ -51,7 +51,7 @@ const purposeRows = async (userId: string, purpose: CodePurpose) =>
 
 export class EmailError extends Error { status: number; constructor(m: string, status = 503) { super(m); this.status = status; } }
 
-const escapeHtml = (s: string) => String(s).replace(/[&<>"']/g, (c) =>
+export const escapeHtml = (s: string) => String(s).replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
 const subjectFor = (purpose: CodePurpose) =>
   purpose === "reset"
@@ -68,7 +68,9 @@ const textBody = (code: string, purpose: CodePurpose) =>
 const sendFailed = () =>
   new EmailError("مش قادرين نبعت الرمز دلوقتي — جرّب إعادة الإرسال بعد شوية");
 
-async function sendViaGmail(to: string, name: string, code: string, purpose: CodePurpose) {
+export type OutgoingEmail = { to: string; name?: string; subject: string; text: string; html?: string };
+
+async function sendViaGmail(mail: OutgoingEmail) {
   const nodemailer = (await import("nodemailer")).default;
   const transporter = nodemailer.createTransport({
     service: "gmail",
@@ -77,24 +79,35 @@ async function sendViaGmail(to: string, name: string, code: string, purpose: Cod
   try {
     await transporter.sendMail({
       from: `"ساهر صيدليتي" <${process.env.GMAIL_USER}>`,
-      to, subject: subjectFor(purpose), html: htmlBody(name, code, purpose), text: textBody(code, purpose),
+      to: mail.to, subject: mail.subject, text: mail.text,
+      html: mail.html || `<div dir="rtl" style="font-family:sans-serif;text-align:right;white-space:pre-wrap">${escapeHtml(mail.text)}</div>`,
     });
   } catch { throw sendFailed(); }
 }
 
-async function sendViaBrevo(to: string, name: string, code: string, purpose: CodePurpose) {
+async function sendViaBrevo(mail: OutgoingEmail) {
   const r = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
     headers: { "Content-Type": "application/json", "api-key": process.env.BREVO_API_KEY! },
     body: JSON.stringify({
       sender: { email: process.env.BREVO_SENDER_EMAIL, name: process.env.BREVO_SENDER_NAME || "ساهر صيدليتي" },
-      to: [{ email: to, name }],
-      subject: subjectFor(purpose),
-      htmlContent: htmlBody(name, code, purpose),
-      textContent: textBody(code, purpose),
+      to: [{ email: mail.to, name: mail.name || "" }],
+      subject: mail.subject,
+      htmlContent: mail.html || `<div dir="rtl" style="font-family:sans-serif;text-align:right;white-space:pre-wrap">${escapeHtml(mail.text)}</div>`,
+      textContent: mail.text,
     }),
   });
   if (!r.ok) throw sendFailed();
+}
+
+// إرسال عام (رموز التأكيد، تقرير الفريق اليومي، …) بنفس قنوات Gmail/Brevo.
+// في وضع التطوير المحلي بيطبع ملخص بس من غير إرسال حقيقي.
+export async function sendEmail(mail: OutgoingEmail) {
+  if (!emailConfigured())
+    throw new EmailError("خدمة إرسال البريد غير مهيأة — كلّم إدارة التطبيق");
+  if (devLogEnabled()) { console.log(`[EMAIL_DEV] to=${mail.to} subject=${mail.subject} chars=${mail.text.length}`); return; }
+  if (gmailConfigured()) await sendViaGmail(mail);
+  else await sendViaBrevo(mail);
 }
 
 // ينشئ رمزًا جديدًا لغرض معيّن (يلغي القديم لنفس الغرض بس) ويرسله.
@@ -112,8 +125,10 @@ export async function sendEmailCode(user: any, force = false, purpose: CodePurpo
     expires_at: new Date(Date.now() + 10 * 60_000).toISOString(), attempts: 0,
   });
   if (devLogEnabled()) { console.log(`[EMAIL_OTP_DEV] ${purpose} code for ${user.email}: ${code}`); return; }
-  if (gmailConfigured()) await sendViaGmail(user.email, user.name, code, purpose);
-  else await sendViaBrevo(user.email, user.name, code, purpose);
+  await sendEmail({
+    to: user.email, name: user.name,
+    subject: subjectFor(purpose), text: textBody(code, purpose), html: htmlBody(user.name, code, purpose),
+  });
 }
 
 // يتحقق من رمز لغرض معيّن. يرجع true عند النجاح، ويرمي EmailError برسالة عربية عند الفشل.

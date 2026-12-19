@@ -11,6 +11,30 @@ function Logo() {
     <svg width="44" height="44" viewBox="0 0 48 48" fill="none"><path d="M4 24C10 13 17 8 24 8s14 5 20 16c-6 11-13 16-20 16S10 35 4 24Z" fill="#fff"/><circle cx="24" cy="24" r="9" fill="#0e7a5f"/><path d="M22 18h4v4h4v4h-4v4h-4v-4h-4v-4h4z" fill="#fff"/></svg>
   </div>);
 }
+const OWNER_PHONE = "+966575567087";
+const WHATSAPP_URL = "https://wa.me/966575567087?text=" + encodeURIComponent("أهلًا، عاوز أستفسر عن تطبيق ساهر صيدليتي");
+function WhatsAppIcon({ size = 22 }: { size?: number }) {
+  return (<svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+    <path fill="#25D366" d="M16 2.7C8.7 2.7 2.8 8.6 2.8 15.9c0 2.3.6 4.6 1.8 6.6L2.7 29.3l7-1.8c1.9 1 4 1.6 6.3 1.6 7.3 0 13.2-5.9 13.2-13.2S23.3 2.7 16 2.7Z" />
+    <path fill="#fff" d="M16 5.1c6 0 10.8 4.8 10.8 10.8S22 26.7 16 26.7c-2 0-3.9-.5-5.5-1.5l-.4-.2-4.1 1.1 1.1-4-.3-.4c-1.1-1.7-1.6-3.7-1.6-5.8C5.2 9.9 10 5.1 16 5.1Zm-4.7 5.4c-.3 0-.6.1-.9.4-.3.3-1.1 1.1-1.1 2.7s1.2 3.1 1.3 3.3c.2.2 2.3 3.7 5.7 5 2.8 1.1 3.4.9 4 .7.6-.1 2-.8 2.2-1.6.3-.8.3-1.5.2-1.6-.1-.1-.3-.2-.6-.4l-2.1-1c-.3-.1-.5-.2-.7.1l-1 1.2c-.2.2-.3.2-.6.1-1.4-.7-2.6-1.8-3.4-3.1-.1-.3 0-.4.1-.6l.5-.6c.1-.2.2-.3.3-.5.1-.2 0-.4 0-.5l-1-2.3c-.2-.6-.5-.5-.7-.5h-.5Z" />
+  </svg>);
+}
+function ContactFooter() {
+  return (<footer style={{ textAlign: "center", margin: "26px 0 10px", paddingTop: 16, borderTop: "1px solid rgba(14,122,95,.18)" }}>
+    <div className="muted" style={{ marginBottom: 10 }}>عندك استفسار عن التطبيق؟ كلّمنا</div>
+    <div className="row" style={{ justifyContent: "center" }}>
+      <a className="btn" href={WHATSAPP_URL} target="_blank" rel="noreferrer"
+        style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 9, background: "#128C4B" }}
+        aria-label="تواصل معانا">
+        <span style={{ background: "#fff", borderRadius: "50%", width: 30, height: 30, display: "grid", placeItems: "center" }}><WhatsAppIcon size={24} /></span>
+        تواصل معانا
+      </a>
+      <a className="btn ghost" href={"tel:" + OWNER_PHONE}
+        style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 7 }}
+        aria-label="اتصال بصاحب التطبيق">📞 اتصال <span dir="ltr">{OWNER_PHONE}</span></a>
+    </div>
+  </footer>);
+}
 function Counter({ from, to }: { from: string; to?: string | null }) {
   const [, setTick] = useState(0);
   useEffect(() => { if (to) return; const i = setInterval(() => setTick((t) => t + 1), 1000); return () => clearInterval(i); }, [to]);
@@ -88,6 +112,7 @@ export default function Page() {
     {tab === "payroll" && <Payroll st={st} cur={cur} manager={manager} />}
     {tab === "team" && manager && <Team st={st} act={act} say={say} cur={cur} />}
     {tab === "settings" && <Settings st={st} act={act} say={say} manager={manager} />}
+    <ContactFooter />
     {toast && <div className="toast">{toast}</div>}
   </div>);
 }
@@ -188,6 +213,7 @@ function Auth({ onDone, toast }: Any) {
       <p className="muted" style={{ textAlign: "center" }}>أول دخول في اليوم = بصمة حضور · تسجيل الخروج = بصمة انصراف</p>
       </>}
     </div>
+    <ContactFooter />
     {toast && <div className="toast">{toast}</div>}
   </div>);
 }

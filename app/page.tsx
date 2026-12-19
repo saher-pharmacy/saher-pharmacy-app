@@ -157,6 +157,7 @@ export default function Page() {
         <button role="menuitem" className="more-item" onClick={() => { const d = !dark; setDark(d); localStorage.setItem("saher_dark", d ? "1" : "0"); document.body.classList.toggle("dark", d); }}>
           <span className="more-icon">{dark ? "☀️" : "🌙"}</span>{dark ? "الوضع النهاري" : "الوضع الليلي"}
         </button>
+        {manager && <TeamReportMenuItem st={st} cur={cur} say={say} />}
         {manager && <>
           <button role="menuitem" className="more-item" onClick={async () => {
             const j = await act("saveBackup");
@@ -511,7 +512,7 @@ function Movements({ st }: Any) {
     {!st.movements.length && <p className="muted">لسه مافيش حركات.</p>}</div>);
 }
 
-function shiftReportText(st: Any, u: Any, cur: string) {
+function employeeDayStats(st: Any, u: Any) {
   const tz = st.pharmacy.country === "eg" ? "Africa/Cairo" : "Asia/Riyadh";
   const dayOf = (d: any) => new Date(d).toLocaleDateString("en-CA", { timeZone: tz });
   const today = dayOf(new Date());
@@ -524,7 +525,14 @@ function shiftReportText(st: Any, u: Any, cur: string) {
   const itemsValue = itemSales.reduce((s: number, x: Any) => s + Number(x.retail || 0) * Number(x.qty || 0), 0);
   const share = itemSales.reduce((s: number, x: Any) => s + Number(x.share || 0), 0)
     + daily.reduce((s: number, d: Any) => s + Number(d.share || 0), 0);
-  const shortages = st.products.filter((p: Any) => Number(p.qty) <= Number(p.min_stock));
+  return { tz, today, att, hours, dailyTotal, itemsQty, itemsValue, share };
+}
+function shortagesOf(st: Any) {
+  return st.products.filter((p: Any) => Number(p.qty) <= Number(p.min_stock));
+}
+function shiftReportText(st: Any, u: Any, cur: string) {
+  const { tz, today, att, hours, dailyTotal, itemsQty, itemsValue, share } = employeeDayStats(st, u);
+  const shortages = shortagesOf(st);
   return [
     "📋 تقرير نهاية الشيفت — ساهر صيدليتي",
     `الموظف: ${u.name} (${u.job_title || (u.role === "manager" ? "مدير" : "دكتور")})`,
@@ -537,6 +545,49 @@ function shiftReportText(st: Any, u: Any, cur: string) {
     shortages.length ? `النواقص اللي محتاجة طلب (${shortages.length}):` : "النواقص: مافيش نواقص تحتاج طلب ✅",
     ...shortages.map((p: Any) => `• ${p.name} (المتوفر ${fmt(p.qty)})`),
   ].join("\n");
+}
+function teamReportText(st: Any, cur: string) {
+  const rows = st.team.map((u: Any) => ({ u, ...employeeDayStats(st, u) }));
+  const today = rows[0]?.today || new Date().toLocaleDateString("en-CA");
+  const present = rows.filter((r: Any) => r.att).length;
+  const totalSales = rows.reduce((s: number, r: Any) => s + r.dailyTotal + r.itemsValue, 0);
+  const totalShare = rows.reduce((s: number, r: Any) => s + r.share, 0);
+  const shortages = shortagesOf(st);
+  return [
+    "📊 تقرير الفريق الكامل — ساهر صيدليتي",
+    `الصيدلية: ${st.pharmacy.name}`,
+    `التاريخ: ${today}`,
+    "",
+    ...rows.flatMap((r: Any) => [
+      `👤 ${r.u.name} (${r.u.job_title || (r.u.role === "manager" ? "مدير" : "دكتور")})`,
+      r.att ? `الحضور: ${new Date(r.att.check_in).toLocaleTimeString("ar-EG", { timeZone: r.tz })} · ساعاته لحد دلوقتي: ${fmt(r.hours)} ساعة` : "الحضور: لسه ما حضرش النهاردة",
+      `مبيعاته اليومية: ${fmt(r.dailyTotal)} ${cur} · مبيعات الأصناف: ${fmt(r.itemsQty)} علبة بقيمة ${fmt(r.itemsValue)} ${cur}`,
+      `نصيب ربحه النهاردة: ${fmt(r.share)} ${cur}`,
+      "",
+    ]),
+    "— الإجماليات —",
+    `إجمالي مبيعات اليوم: ${fmt(totalSales)} ${cur}`,
+    `إجمالي نصيب الربح: ${fmt(totalShare)} ${cur}`,
+    `الحاضرين: ${present} من ${rows.length}`,
+    shortages.length ? `النواقص اللي محتاجة طلب (${shortages.length}):` : "النواقص: مافيش نواقص تحتاج طلب ✅",
+    ...shortages.map((p: Any) => `• ${p.name} (المتوفر ${fmt(p.qty)})`),
+  ].join("\n");
+}
+function TeamReportMenuItem({ st, cur, say }: Any) {
+  const [fallback, setFallback] = useState("");
+  const run = () => {
+    const text = teamReportText(st, cur);
+    const copied = navigator.clipboard?.writeText(text).then(() => true).catch(() => false) ?? Promise.resolve(false);
+    window.open("https://wa.me/?text=" + encodeURIComponent(text), "_blank");
+    copied.then((ok) => { if (ok) { setFallback(""); say("اتنسخ تقرير الفريق الكامل 📊"); } else setFallback(text); });
+  };
+  return (<>
+    <button role="menuitem" className="more-item" onClick={run}>
+      <span className="more-icon">📊</span>تقرير الفريق الكامل
+    </button>
+    {fallback && <textarea className="inp" readOnly rows={8} value={fallback} style={{ margin: "4px 0 8px", width: "100%" }}
+      onFocus={(e) => e.target.select()} aria-label="تقرير الفريق الكامل للنسخ اليدوي" />}
+  </>);
 }
 function ShiftReportButton({ st, u, cur, say }: Any) {
   const [fallback, setFallback] = useState("");

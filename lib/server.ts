@@ -77,7 +77,7 @@ export async function stateFor(user: any, pharmacy: any) {
     select("sales", { pharmacy_id: pharmacy.id }),
     select("attendance", { pharmacy_id: pharmacy.id }),
     select("daily_sales", { pharmacy_id: pharmacy.id }),
-    select("users", { pharmacy_id: pharmacy.id }),
+    select("users", {}).then((rows) => rows.filter((r: any) => r.pharmacy_id === pharmacy.id)),
     select("notification_reads", { user_id: user.id }),
   ]);
   const sortDesc = (a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at));

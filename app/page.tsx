@@ -277,13 +277,24 @@ function Products({ st, act, say, cur, manager }: Any) {
     if (!BD) { say("المتصفح ده مش بيدعم مسح الكاميرا — اكتب الباركود يدوي في البحث"); return; }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
-      const video = document.createElement("video"); video.srcObject = stream; await video.play();
-      say("وجّه الكاميرا للباركود…");
+      const wrap = document.createElement("div");
+      wrap.style.cssText = "position:fixed;inset:0;background:rgba(6,25,19,.94);z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:20px";
+      const video = document.createElement("video");
+      video.style.cssText = "width:100%;max-width:480px;border-radius:20px;border:3px solid #1db584";
+      video.setAttribute("playsinline", "true"); video.muted = true; video.srcObject = stream;
+      const hint = document.createElement("div"); hint.textContent = "وجّه الكاميرا للباركود…";
+      hint.style.cssText = "color:#fff;font-size:18px;font-weight:700";
+      const close = document.createElement("button"); close.textContent = "إغلاق";
+      close.style.cssText = "background:#fff;color:#0b4f3c;border:0;border-radius:999px;padding:12px 34px;font-size:16px;font-weight:700";
+      const stop = () => { stream.getTracks().forEach((tr) => tr.stop()); wrap.remove(); };
+      close.onclick = stop;
+      wrap.append(hint, video, close); document.body.appendChild(wrap);
+      await video.play();
       const det = new BD(); const t0 = Date.now();
       const loop = async () => {
         const codes = await det.detect(video).catch(() => []);
-        if (codes[0]) { stream.getTracks().forEach((t) => t.stop()); setQ(codes[0].rawValue); say("اتمسح الباركود: " + codes[0].rawValue); return; }
-        if (Date.now() - t0 < 20000) requestAnimationFrame(loop); else { stream.getTracks().forEach((t) => t.stop()); say("ما لقيناش باركود — جرّب تاني أو اكتبه يدوي"); }
+        if (codes[0]) { stop(); setQ(codes[0].rawValue); say("اتمسح الباركود: " + codes[0].rawValue); return; }
+        if (Date.now() - t0 < 20000) requestAnimationFrame(loop); else { stop(); say("ما لقيناش باركود — جرّب تاني أو اكتبه يدوي"); }
       }; loop();
     } catch { say("محتاجين إذن الكاميرا للمسح"); }
   };

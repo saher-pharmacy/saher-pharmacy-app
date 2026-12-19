@@ -18,7 +18,7 @@ export const nowISO = () => new Date().toISOString();
 
 export async function select(table: string, filters: Record<string, any> = {}): Promise<Row[]> {
   if (!sb) return mem[table].filter((r) => Object.entries(filters).every(([k, v]) => r[k] === v));
-  let q: any = sb.from(table).select("*");
+  let q: any = sb.from(table).select(table === "users" ? "id,pharmacy_id,name,mobile,email,email_verified,password_hash,role,disabled,profit_percent,salary,shift_hours,work_days,created_at" : "*");
   for (const [k, v] of Object.entries(filters)) q = q.eq(k, v);
   const { data, error } = await q;
   if (error) throw new Error(error.message);

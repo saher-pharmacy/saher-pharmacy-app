@@ -69,7 +69,7 @@ export default function Page() {
     const r = await fetch("/api/action", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ type, payload }) });
     const j = await r.json();
     if (!r.ok) { say(j.error || "حصل خطأ"); return null; }
-    await load(); return j;
+    await load(); setTimeout(() => load(), 1200); return j;
   };
   const logout = async () => {
     await fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ mode: "logout" }) });
@@ -516,6 +516,7 @@ function Team({ st, act, say, cur }: Any) {
         dailyAmount: d.amount ?? "", day: d.day || todayLocal(),
       });
       if (r) {
+        setEdits((e: Any) => { const n = { ...e }; for (const k of ["salary", "profit_percent", "shift_hours", "work_days"]) delete n[u.id + k]; return n; });
         setDaily({ ...daily, [u.id]: { ...d, amount: "" } });
         say(`اتحفظت بيانات ${u.name} ✅`);
       }
